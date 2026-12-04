@@ -1,0 +1,422 @@
+"""Accounts store: the layout, opening, plain reads and the save functions.
+
+Rows come back as named tuples generated from the table layout. Free-form
+fields (details, exit_state, flags, warnings) are text; the caller encodes them.
+Dates are ISO text (YYYY-MM-DD).
+"""
+
+import sqlite3
+from collections import namedtuple
+from functools import lru_cache
+
+LAYOUT_VERSION = 1
+
+_LAYOUT = (
+    """CREATE TABLE IF NOT EXISTS schema_version (
+        version INTEGER NOT NULL
+    )""",
+    """CREATE TABLE IF NOT EXISTS accounts (
+        account_id TEXT NOT NULL PRIMARY KEY,
+        name TEXT NOT NULL,
+        mode TEXT NOT NULL CHECK (mode IN ('paper', 'live')),
+        start_date TEXT NOT NULL,
+        start_capital REAL NOT NULL,
+        risk_per_trade_pct REAL NOT NULL,
+        max_positions INTEGER NOT NULL,
+        max_total_risk_pct REAL NOT NULL,
+        max_sector_pct REAL NOT NULL,
+        status TEXT NOT NULL CHECK (status IN ('active', 'paused'))
+    )""",
+    """CREATE TABLE IF NOT EXISTS account_strategies (
+        account_id TEXT NOT NULL REFERENCES accounts (account_id),
+        strategy_id TEXT NOT NULL,
+        config_hash TEXT,
+        added_on TEXT NOT NULL,
+        PRIMARY KEY (account_id, strategy_id)
+    )""",
+    """CREATE TABLE IF NOT EXISTS proposals (
+        strategy_id TEXT NOT NULL,
+        signal_date TEXT NOT NULL,
+        symbol TEXT NOT NULL,
+        rank INTEGER NOT NULL,
+        reference_price REAL NOT NULL,
+        stop REAL NOT NULL,
+        details TEXT,
+        PRIMARY KEY (strategy_id, signal_date, symbol)
+    )""",
+    "CREATE INDEX IF NOT EXISTS proposals_by_date ON proposals (signal_date)",
+    """CREATE TABLE IF NOT EXISTS tickets (
+        ticket_id TEXT NOT NULL PRIMARY KEY,
+        account_id TEXT NOT NULL REFERENCES accounts (account_id),
+        strategy_id TEXT NOT NULL,
+        signal_date TEXT NOT NULL,
+        symbol TEXT NOT NULL,
+        sector TEXT,
+        rank INTEGER,
+        shares_planned INTEGER,
+        reference_price REAL,
+        stop REAL,
+        risk_amount REAL,
+        status TEXT NOT NULL
+            CHECK (status IN ('pending', 'filled', 'blocked', 'cancelled')),
+        reason TEXT,
+        stage TEXT,
+        fill_date TEXT,
+        UNIQUE (account_id, strategy_id, signal_date, symbol)
+    )""",
+    """CREATE INDEX IF NOT EXISTS tickets_by_date
+        ON tickets (account_id, signal_date)""",
+    """CREATE INDEX IF NOT EXISTS tickets_by_status
+        ON tickets (account_id, status)""",
+    """CREATE TABLE IF NOT EXISTS positions (
+        position_id TEXT NOT NULL PRIMARY KEY,
+        account_id TEXT NOT NULL REFERENCES accounts (account_id),
+        strategy_id TEXT NOT NULL,
+        symbol TEXT NOT NULL,
+        sector TEXT,
+        entry_date TEXT NOT NULL,
+        entry_price REAL NOT NULL,
+        shares_initial INTEGER NOT NULL,
+        shares_remaining INTEGER NOT NULL,
+        initial_stop REAL NOT NULL,
+        live_stop REAL NOT NULL,
+        trailing_reference REAL,
+        last_close REAL,
+        days_held INTEGER NOT NULL DEFAULT 0,
+        risk_amount REAL,
+        costs_paid REAL NOT NULL DEFAULT 0,
+        gross_pnl REAL NOT NULL DEFAULT 0,
+        exit_rule TEXT,
+        exit_state TEXT,
+        pending_exit_shares INTEGER,
+        pending_exit_reason TEXT,
+        flags TEXT,
+        UNIQUE (account_id, symbol)
+    )""",
+    """CREATE TABLE IF NOT EXISTS closed_trades (
+        trade_id INTEGER PRIMARY KEY,
+        account_id TEXT NOT NULL REFERENCES accounts (account_id),
+        strategy_id TEXT NOT NULL,
+        symbol TEXT NOT NULL,
+        sector TEXT,
+        entry_date TEXT NOT NULL,
+        exit_date TEXT NOT NULL,
+        entry_price REAL NOT NULL,
+        exit_price REAL NOT NULL,
+        shares INTEGER NOT NULL,
+        initial_stop REAL,
+        risk_amount REAL,
+        gross_pnl REAL NOT NULL,
+        costs REAL NOT NULL,
+        net_pnl REAL NOT NULL,
+        r_multiple REAL,
+        exit_reason TEXT,
+        flags TEXT
+    )""",
+    """CREATE INDEX IF NOT EXISTS closed_trades_by_date
+        ON closed_trades (account_id, exit_date)""",
+    """CREATE TABLE IF NOT EXISTS fills (
+        fill_id INTEGER PRIMARY KEY,
+        account_id TEXT NOT NULL REFERENCES accounts (account_id),
+        strategy_id TEXT NOT NULL,
+        symbol TEXT NOT NULL,
+        ticket_id TEXT,
+        position_id TEXT,
+        date TEXT NOT NULL,
+        side TEXT NOT NULL,
+        price REAL NOT NULL,
+        shares INTEGER NOT NULL,
+        costs REAL NOT NULL DEFAULT 0,
+        reason TEXT
+    )""",
+    "CREATE INDEX IF NOT EXISTS fills_by_date ON fills (account_id, date)",
+    """CREATE TABLE IF NOT EXISTS daily (
+        account_id TEXT NOT NULL REFERENCES accounts (account_id),
+        date TEXT NOT NULL,
+        equity REAL NOT NULL,
+        cash REAL NOT NULL,
+        holdings_value REAL NOT NULL,
+        open_positions INTEGER NOT NULL,
+        warnings TEXT,
+        PRIMARY KEY (account_id, date)
+    )""",
+    """CREATE TABLE IF NOT EXISTS job_runs (
+        run_date TEXT NOT NULL,
+        started TEXT NOT NULL,
+        finished TEXT,
+        outcome TEXT,
+        message TEXT
+    )""",
+)
+
+_CHANGE_KEYS = (
+    "tickets",
+    "fills",
+    "positions_insert",
+    "positions_update",
+    "positions_remove",
+    "closed_trades",
+    "daily",
+)
+
+
+@lru_cache(maxsize=None)
+def _record_type(columns):
+    return namedtuple("Record", columns)
+
+
+def _record(cursor, row):
+    return _record_type(tuple(d[0] for d in cursor.description))._make(row)
+
+
+def open_store(path):
+    """Open the accounts database at path (or ':memory:') and return it.
+
+    A file is put in write-ahead mode, so other connections can read while a
+    day is being saved. The layout is created if missing.
+    """
+    conn = sqlite3.connect(str(path), isolation_level=None)
+    try:
+        conn.row_factory = _record
+        conn.execute("PRAGMA foreign_keys = ON")
+        if str(path) != ":memory:":
+            conn.execute("PRAGMA journal_mode = WAL")
+        _in_transaction(conn, _create_layout)
+    except BaseException:
+        conn.close()
+        raise
+    return conn
+
+
+def _create_layout(conn):
+    for statement in _LAYOUT:
+        conn.execute(statement)
+    row = conn.execute("SELECT version FROM schema_version").fetchone()
+    if row is None:
+        conn.execute(
+            "INSERT INTO schema_version (version) VALUES (?)", (LAYOUT_VERSION,)
+        )
+    elif row.version != LAYOUT_VERSION:
+        raise RuntimeError(
+            f"accounts layout version {row.version}, expected {LAYOUT_VERSION}"
+        )
+
+
+def _in_transaction(conn, work):
+    conn.execute("BEGIN IMMEDIATE")
+    try:
+        work(conn)
+        conn.execute("COMMIT")
+    except BaseException:
+        if conn.in_transaction:
+            conn.execute("ROLLBACK")
+        raise
+
+
+def accounts(conn, status=None):
+    """All accounts, or only those with the given status."""
+    return conn.execute(
+        "SELECT * FROM accounts WHERE ?1 IS NULL OR status = ?1 "
+        "ORDER BY account_id",
+        (status,),
+    ).fetchall()
+
+
+def account_strategies(conn, account_id):
+    """The strategies an account runs."""
+    return conn.execute(
+        "SELECT * FROM account_strategies WHERE account_id = ? "
+        "ORDER BY strategy_id",
+        (account_id,),
+    ).fetchall()
+
+
+def open_positions(conn, account_id):
+    """The open holdings of an account."""
+    return conn.execute(
+        "SELECT * FROM positions WHERE account_id = ? ORDER BY symbol",
+        (account_id,),
+    ).fetchall()
+
+
+def pending_tickets(conn, account_id):
+    """The tickets of an account still waiting to be filled."""
+    return conn.execute(
+        "SELECT * FROM tickets WHERE account_id = ? AND status = 'pending' "
+        "ORDER BY signal_date, strategy_id, rank, symbol",
+        (account_id,),
+    ).fetchall()
+
+
+def proposals(conn, signal_date, strategy_id=None):
+    """The proposals for a signal date, for one strategy or all."""
+    return conn.execute(
+        "SELECT * FROM proposals WHERE signal_date = ?1 "
+        "AND (?2 IS NULL OR strategy_id = ?2) "
+        "ORDER BY strategy_id, rank, symbol",
+        (str(signal_date), strategy_id),
+    ).fetchall()
+
+
+def save_proposals(conn, strategy_id, signal_date, proposals):
+    """Store a strategy's ideas for a signal date, once.
+
+    Each proposal is a dict with symbol, rank, reference_price, stop and
+    optionally details. If the strategy already has proposals stored for that
+    date, nothing changes.
+    """
+    key = {"strategy_id": strategy_id, "signal_date": str(signal_date)}
+
+    def work(conn):
+        stored = conn.execute(
+            "SELECT symbol FROM proposals "
+            "WHERE strategy_id = :strategy_id AND signal_date = :signal_date",
+            key,
+        ).fetchone()
+        if stored is None:
+            columns = _columns(conn, "proposals")
+            for proposal in proposals:
+                _insert(conn, "proposals", columns, _owned(proposal, key))
+
+    _in_transaction(conn, work)
+
+
+def save_day(conn, account_id, date, changes):
+    """Apply one account's changes for one day in a single transaction.
+
+    changes is a dict. Every value is a list of dicts keyed by column name,
+    except where noted. account_id is filled in and may be left out.
+
+    tickets           New or updated tickets, matched on ticket_id. A new
+                      ticket needs the full row; an update needs ticket_id and
+                      the changed columns.
+    fills             The day's executions. date is filled in; fill_id is
+                      assigned by the store.
+    positions_insert  New positions, full rows including position_id.
+    positions_update  position_id and the changed columns.
+    positions_remove  A list of position_id values.
+    closed_trades     The day's finished round trips. exit_date is filled in;
+                      trade_id is assigned by the store.
+    daily             A list holding exactly one row: equity, cash,
+                      holdings_value, open_positions, warnings. date is filled
+                      in.
+
+    Missing keys other than daily mean no changes of that kind. A position
+    listed in positions_remove ends the day removed, even if it was also
+    inserted or updated.
+
+    The daily row marks the day as applied. Saving the same day again with the
+    same changes leaves the same result. A day earlier than the account's
+    latest applied day is refused.
+    """
+    date = str(date)
+    unknown = set(changes) - set(_CHANGE_KEYS)
+    if unknown:
+        raise ValueError(f"unknown kinds of change: {sorted(unknown)}")
+    if len(changes.get("daily", ())) != 1:
+        raise ValueError("changes['daily'] must hold exactly one row")
+
+    def work(conn):
+        later = conn.execute(
+            "SELECT MAX(date) AS date FROM daily "
+            "WHERE account_id = ? AND date > ?",
+            (account_id, date),
+        ).fetchone()
+        if later.date is not None:
+            raise ValueError(
+                f"{account_id}: cannot save {date}, {later.date} is applied"
+            )
+        owner = {"account_id": account_id}
+
+        for ticket in changes.get("tickets", ()):
+            row = _owned(ticket, owner)
+            columns = _columns(conn, "tickets")
+            if not _update(conn, "tickets", columns, "ticket_id", row):
+                _insert(conn, "tickets", columns, row)
+
+        removed = set(changes.get("positions_remove", ()))
+        for position_id in removed:
+            conn.execute(
+                "DELETE FROM positions WHERE position_id = ? AND account_id = ?",
+                (position_id, account_id),
+            )
+        columns = _columns(conn, "positions")
+        for position in changes.get("positions_insert", ()):
+            row = _owned(position, owner)
+            if row.get("position_id") in removed:
+                continue
+            if not _update(conn, "positions", columns, "position_id", row):
+                _insert(conn, "positions", columns, row)
+        for position in changes.get("positions_update", ()):
+            row = _owned(position, owner)
+            if row.get("position_id") in removed:
+                continue
+            if not _update(conn, "positions", columns, "position_id", row):
+                raise ValueError(f"no open position {row.get('position_id')!r}")
+
+        # Fills and closed trades belong to the day, so a re-save replaces them.
+        for table, date_column, assigned in (
+            ("fills", "date", "fill_id"),
+            ("closed_trades", "exit_date", "trade_id"),
+        ):
+            conn.execute(
+                f"DELETE FROM {table} "
+                f"WHERE account_id = ? AND {date_column} = ?",
+                (account_id, date),
+            )
+            columns = _columns(conn, table) - {assigned}
+            for item in changes.get(table, ()):
+                row = _owned(item, {**owner, date_column: date})
+                _insert(conn, table, columns, row)
+
+        conn.execute(
+            "DELETE FROM daily WHERE account_id = ? AND date = ?",
+            (account_id, date),
+        )
+        _insert(
+            conn,
+            "daily",
+            _columns(conn, "daily"),
+            _owned(changes["daily"][0], {**owner, "date": date}),
+        )
+
+    _in_transaction(conn, work)
+
+
+def _columns(conn, table):
+    return {row.name for row in conn.execute(f"PRAGMA table_info({table})")}
+
+
+def _owned(row, fixed):
+    """The row with the fixed values filled in; a conflicting value is an error."""
+    for column, value in fixed.items():
+        if column in row and str(row[column]) != str(value):
+            raise ValueError(f"{column} is {row[column]!r}, expected {value!r}")
+    return {**row, **fixed}
+
+
+def _check_columns(table, columns, row):
+    unknown = set(row) - columns
+    if unknown:
+        raise ValueError(f"unknown columns for {table}: {sorted(unknown)}")
+
+
+def _insert(conn, table, columns, row):
+    _check_columns(table, columns, row)
+    names = ", ".join(row)
+    values = ", ".join(f":{name}" for name in row)
+    conn.execute(f"INSERT INTO {table} ({names}) VALUES ({values})", row)
+
+
+def _update(conn, table, columns, key, row):
+    """Update the account's row matched on key. False if there is none."""
+    _check_columns(table, columns, row)
+    if row.get(key) is None:
+        raise ValueError(f"a {table} change needs {key}")
+    settings = ", ".join(f"{name} = :{name}" for name in row)
+    cursor = conn.execute(
+        f"UPDATE {table} SET {settings} "
+        f"WHERE {key} = :{key} AND account_id = :account_id",
+        row,
+    )
+    return cursor.rowcount > 0

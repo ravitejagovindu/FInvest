@@ -1,0 +1,285 @@
+"""Read-only access to the market database and the reference lists.
+
+Everything read from the database is seen as of a given date: rows after it are
+never visible. Dates are ISO text (YYYY-MM-DD); date objects are accepted.
+
+A stock may be asked for by any name in its rename chain. Its history is
+returned under the newest one.
+"""
+
+import csv
+import sqlite3
+from collections import namedtuple
+from contextlib import closing
+from datetime import date
+from pathlib import Path
+
+INDEX_SYMBOL = "NIFTY50_INDEX"
+
+# open, high, low and close are adjusted; traded_as is the name on that date.
+Bar = namedtuple(
+    "Bar", "symbol trade_date open high low close close_raw volume_raw traded_as"
+)
+Duplicate = namedtuple("Duplicate", "symbols trade_date")
+
+
+class DuplicateBarsError(ValueError):
+    """Linked symbols both have a bar on the same date."""
+
+    def __init__(self, duplicates):
+        self.duplicates = duplicates
+        listed = "; ".join(
+            f"{' / '.join(d.symbols)} on {d.trade_date}" for d in duplicates
+        )
+        super().__init__(f"same-date bars in a rename chain: {listed}")
+
+
+def sessions(db_path, as_of, start=None, end=None):
+    """The session dates from start to end inclusive, oldest first."""
+    as_of = _day(as_of)
+    last = as_of if end is None else min(_day(end), as_of)
+    first = "" if start is None else _day(start)
+    rows = _query(
+        db_path,
+        "SELECT trade_date FROM market_data_lake "
+        "WHERE symbol = ? AND trade_date BETWEEN ? AND ? ORDER BY trade_date",
+        (INDEX_SYMBOL, first, last),
+    )
+    return [row[0] for row in rows]
+
+
+def symbols(db_path, ref_dir, as_of):
+    """The stocks with at least one bar, each under its newest name."""
+    chains = _chain_index(rename_chains(ref_dir))
+    rows = _query(
+        db_path,
+        "SELECT DISTINCT symbol FROM market_data_lake "
+        "WHERE trade_date <= ? AND symbol <> ?",
+        (_day(as_of), INDEX_SYMBOL),
+    )
+    return sorted({chains.get(name, (name,))[-1] for (name,) in rows})
+
+
+def bars(db_path, ref_dir, symbol, as_of, start=None):
+    """The bars of a stock from start (or its first bar), oldest first.
+
+    Prices are adjusted for every split and bonus with an ex-date on or before
+    as_of; volume stays raw. Raises DuplicateBarsError if two linked symbols
+    have a bar on the same date.
+    """
+    as_of = _day(as_of)
+    names = _chain(ref_dir, symbol)
+    marks = _marks(names)
+    with closing(_connect(db_path)) as conn:
+        rows = conn.execute(
+            "SELECT trade_date, open_raw, high_raw, low_raw, close_raw, "
+            "volume_raw, symbol FROM market_data_lake "
+            f"WHERE symbol IN ({marks}) AND trade_date <= ? "
+            "ORDER BY trade_date, symbol",
+            (*names, as_of),
+        ).fetchall()
+        actions = conn.execute(
+            "SELECT ex_date, action_type, ratio_numerator, ratio_denominator "
+            "FROM corporate_actions_log "
+            f"WHERE symbol IN ({marks}) AND ex_date <= ? "
+            "AND action_type IN ('SPLIT', 'BONUS') ORDER BY ex_date",
+            (*names, as_of),
+        ).fetchall()
+
+    duplicates = _duplicates(names, ((row[0], row[6]) for row in rows))
+    if duplicates:
+        raise DuplicateBarsError(duplicates)
+
+    # Walk back from the newest bar, taking in each action once its ex-date is
+    # later than the bar.
+    pending = [(action[0], _factor(names[-1], *action)) for action in actions]
+    factor = 1.0
+    result = []
+    for trade_date, open_, high, low, close, volume, traded_as in reversed(rows):
+        while pending and pending[-1][0] > trade_date:
+            factor *= pending.pop()[1]
+        result.append(
+            Bar(
+                names[-1],
+                trade_date,
+                open_ * factor,
+                high * factor,
+                low * factor,
+                close * factor,
+                close,
+                volume,
+                traded_as,
+            )
+        )
+    result.reverse()
+    if start is not None:
+        first = _day(start)
+        result = [bar for bar in result if bar.trade_date >= first]
+    return result
+
+
+def first_bar_date(db_path, ref_dir, symbol, as_of):
+    """The date of the stock's first bar, or None if it has none yet."""
+    names = _chain(ref_dir, symbol)
+    rows = _query(
+        db_path,
+        "SELECT MIN(trade_date) FROM market_data_lake "
+        f"WHERE symbol IN ({_marks(names)}) AND trade_date <= ?",
+        (*names, _day(as_of)),
+    )
+    return rows[0][0]
+
+
+def traded_non_eq(db_path, ref_dir, symbol, trade_date, as_of):
+    """Whether the stock traded in a non-EQ series on trade_date."""
+    trade_date = _day(trade_date)
+    if trade_date > _day(as_of):
+        return False
+    names = _chain(ref_dir, symbol)
+    rows = _query(
+        db_path,
+        "SELECT 1 FROM market_data_non_eq "
+        f"WHERE symbol IN ({_marks(names)}) AND trade_date = ? "
+        "AND series <> 'EQ' LIMIT 1",
+        (*names, trade_date),
+    )
+    return bool(rows)
+
+
+def rename_duplicates(db_path, ref_dir, as_of):
+    """Every date on which two linked symbols both have a bar."""
+    as_of = _day(as_of)
+    found = []
+    with closing(_connect(db_path)) as conn:
+        for names in rename_chains(ref_dir).values():
+            rows = conn.execute(
+                "SELECT trade_date, symbol FROM market_data_lake "
+                f"WHERE symbol IN ({_marks(names)}) AND trade_date <= ? "
+                "ORDER BY trade_date, symbol",
+                (*names, as_of),
+            )
+            found.extend(_duplicates(names, rows))
+    return found
+
+
+def rename_chains(ref_dir):
+    """The rename chains as {newest name: (oldest name, ..., newest name)}.
+
+    Where two old names lead to the same new one, both are in its chain.
+    """
+    successor = {}
+    for row in _reference(ref_dir, "symbol_links.csv", "old_symbol", "new_symbol"):
+        old, new = row
+        if successor.setdefault(old, new) != new:
+            raise ValueError(f"{old} is renamed to both {successor[old]} and {new}")
+    paths = {}
+    for old in successor:
+        path = [old]
+        while path[-1] in successor:
+            following = successor[path[-1]]
+            if following in path:
+                raise ValueError(f"rename loop through {following}")
+            path.append(following)
+        paths[old] = path
+    chains = {}
+    # Longest path first, so the names stay in order from oldest to newest.
+    for path in sorted(paths.values(), key=len, reverse=True):
+        members = chains.setdefault(path[-1], [path[-1]])
+        position = len(members) - 1
+        for name in reversed(path[:-1]):
+            if name in members:
+                position = members.index(name)
+            else:
+                members.insert(position, name)
+    return {newest: tuple(members) for newest, members in chains.items()}
+
+
+def fund_list(ref_dir):
+    """The symbols on the fund list."""
+    return frozenset(row[0] for row in _reference(ref_dir, "funds.csv", "symbol"))
+
+
+def is_fund(ref_dir, symbol):
+    """Whether the stock is on the fund list under any of its names."""
+    return not fund_list(ref_dir).isdisjoint(_chain(ref_dir, symbol))
+
+
+def sector(ref_dir, symbol):
+    """The stock's sector, or UNMAPPED:<newest name> if it has no sector row.
+
+    The row for the newest name wins, then the older names, newest first.
+    """
+    names = _chain(ref_dir, symbol)
+    mapped = dict(_reference(ref_dir, "sectors.csv", "symbol", "sector"))
+    for name in reversed(names):
+        if name in mapped:
+            return mapped[name]
+    return f"UNMAPPED:{names[-1]}"
+
+
+def _day(value):
+    """The value as ISO date text; anything else is an error."""
+    return date.fromisoformat(str(value)).isoformat()
+
+
+def _connect(db_path):
+    return sqlite3.connect(f"{Path(db_path).resolve().as_uri()}?mode=ro", uri=True)
+
+
+def _query(db_path, sql, values):
+    with closing(_connect(db_path)) as conn:
+        return conn.execute(sql, values).fetchall()
+
+
+def _marks(values):
+    return ", ".join("?" * len(values))
+
+
+def _reference(ref_dir, filename, *columns):
+    """The named columns of a reference list, upper case, blank rows skipped."""
+    with open(Path(ref_dir) / filename, newline="", encoding="utf-8-sig") as file:
+        reader = csv.DictReader(file)
+        missing = set(columns) - set(reader.fieldnames or ())
+        if missing:
+            raise ValueError(f"{filename} lacks columns {sorted(missing)}")
+        rows = []
+        for line in reader:
+            row = tuple((line[column] or "").strip().upper() for column in columns)
+            if not any(row):
+                continue
+            if not all(row):
+                raise ValueError(f"{filename} line {reader.line_num} is incomplete")
+            rows.append(row)
+    return rows
+
+
+def _chain_index(chains):
+    return {name: members for members in chains.values() for name in members}
+
+
+def _chain(ref_dir, symbol):
+    name = symbol.strip().upper()
+    return _chain_index(rename_chains(ref_dir)).get(name, (name,))
+
+
+def _duplicates(names, dated_symbols):
+    """Duplicates among (trade_date, symbol) pairs ordered by date."""
+    by_date = {}
+    for trade_date, name in dated_symbols:
+        by_date.setdefault(trade_date, []).append(name)
+    return [
+        Duplicate(tuple(sorted(found, key=names.index)), trade_date)
+        for trade_date, found in by_date.items()
+        if len(found) > 1
+    ]
+
+
+def _factor(symbol, ex_date, action_type, numerator, denominator):
+    if not (numerator and denominator and numerator > 0 and denominator > 0):
+        raise ValueError(
+            f"{symbol} {action_type} on {ex_date}: "
+            f"unusable ratio {numerator}/{denominator}"
+        )
+    if action_type == "SPLIT":
+        return numerator / denominator
+    return denominator / (denominator + numerator)
