@@ -139,6 +139,7 @@ def traded_non_eq(db_path, ref_dir, symbol, trade_date, as_of):
     BL, the block-deal window, does not count. The non-EQ table may use a
     stock's older names, so those the lake records in source_symbol are looked
     up along with the rename chain.
+    Old names are fixed identity: they are looked up regardless of as_of.
     """
     trade_date, as_of = _day(trade_date), _day(as_of)
     if trade_date > as_of:
@@ -147,9 +148,9 @@ def traded_non_eq(db_path, ref_dir, symbol, trade_date, as_of):
     with closing(_connect(db_path)) as conn:
         recorded = conn.execute(
             "SELECT DISTINCT source_symbol FROM market_data_lake "
-            f"WHERE symbol IN ({_marks(names)}) AND trade_date <= ? "
+            f"WHERE symbol IN ({_marks(names)}) "
             "AND source_symbol IS NOT NULL AND source_symbol <> symbol",
-            (*names, as_of),
+            names,
         ).fetchall()
         names = tuple(dict.fromkeys((*names, *(row[0] for row in recorded))))
         found = conn.execute(
