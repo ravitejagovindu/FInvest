@@ -162,7 +162,8 @@ _CHANGE_KEYS = (
 
 @lru_cache(maxsize=None)
 def _record_type(columns):
-    return namedtuple("Record", columns)
+    # A name that cannot be a field, such as count(*), becomes _0, _1, ...
+    return namedtuple("Record", columns, rename=True)
 
 
 def _record(cursor, row):
@@ -256,6 +257,62 @@ def proposals(conn, signal_date, strategy_id=None):
         "ORDER BY strategy_id, rank, symbol",
         (str(signal_date), strategy_id),
     ).fetchall()
+
+
+def latest_daily(conn, account_id):
+    """The account's most recent daily row (cash, equity), or None."""
+    return conn.execute(
+        "SELECT * FROM daily WHERE account_id = ? ORDER BY date DESC LIMIT 1",
+        (account_id,),
+    ).fetchone()
+
+
+def create_account(
+    conn,
+    account_id,
+    name,
+    mode,
+    start_date,
+    start_capital,
+    risk_per_trade_pct,
+    max_positions,
+    max_total_risk_pct,
+    max_sector_pct,
+    status="active",
+):
+    """Add an account. An existing account_id raises sqlite3.IntegrityError."""
+    row = {
+        "account_id": account_id,
+        "name": name,
+        "mode": mode,
+        "start_date": str(start_date),
+        "start_capital": start_capital,
+        "risk_per_trade_pct": risk_per_trade_pct,
+        "max_positions": max_positions,
+        "max_total_risk_pct": max_total_risk_pct,
+        "max_sector_pct": max_sector_pct,
+        "status": status,
+    }
+    _in_transaction(
+        conn, lambda conn: _insert(conn, "accounts", set(row), row)
+    )
+
+
+def attach_strategy(conn, account_id, strategy_id, added_on, config_hash=None):
+    """Have an account run a strategy.
+
+    An unknown account, or a strategy already attached, raises
+    sqlite3.IntegrityError.
+    """
+    row = {
+        "account_id": account_id,
+        "strategy_id": strategy_id,
+        "config_hash": config_hash,
+        "added_on": str(added_on),
+    }
+    _in_transaction(
+        conn, lambda conn: _insert(conn, "account_strategies", set(row), row)
+    )
 
 
 def save_proposals(conn, strategy_id, signal_date, proposals):

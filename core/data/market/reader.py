@@ -22,6 +22,9 @@ Bar = namedtuple(
 )
 Duplicate = namedtuple("Duplicate", "symbols trade_date")
 
+# Parsed reference lists: {(file path, columns): ((size, modified time), rows)}.
+_reference_cache = {}
+
 
 class DuplicateBarsError(ValueError):
     """Linked symbols both have a bar on the same date."""
@@ -131,19 +134,31 @@ def first_bar_date(db_path, ref_dir, symbol, as_of):
 
 
 def traded_non_eq(db_path, ref_dir, symbol, trade_date, as_of):
-    """Whether the stock traded in a non-EQ series on trade_date."""
-    trade_date = _day(trade_date)
-    if trade_date > _day(as_of):
+    """Whether the stock traded in series BE or BZ on trade_date.
+
+    BL, the block-deal window, does not count. The non-EQ table may use a
+    stock's older names, so those the lake records in source_symbol are looked
+    up along with the rename chain.
+    """
+    trade_date, as_of = _day(trade_date), _day(as_of)
+    if trade_date > as_of:
         return False
     names = _chain(ref_dir, symbol)
-    rows = _query(
-        db_path,
-        "SELECT 1 FROM market_data_non_eq "
-        f"WHERE symbol IN ({_marks(names)}) AND trade_date = ? "
-        "AND series <> 'EQ' LIMIT 1",
-        (*names, trade_date),
-    )
-    return bool(rows)
+    with closing(_connect(db_path)) as conn:
+        recorded = conn.execute(
+            "SELECT DISTINCT source_symbol FROM market_data_lake "
+            f"WHERE symbol IN ({_marks(names)}) AND trade_date <= ? "
+            "AND source_symbol IS NOT NULL AND source_symbol <> symbol",
+            (*names, as_of),
+        ).fetchall()
+        names = tuple(dict.fromkeys((*names, *(row[0] for row in recorded))))
+        found = conn.execute(
+            "SELECT 1 FROM market_data_non_eq "
+            f"WHERE symbol IN ({_marks(names)}) AND trade_date = ? "
+            "AND series IN ('BE', 'BZ') LIMIT 1",
+            (*names, trade_date),
+        ).fetchone()
+    return found is not None
 
 
 def rename_duplicates(db_path, ref_dir, as_of):
@@ -236,21 +251,36 @@ def _marks(values):
 
 
 def _reference(ref_dir, filename, *columns):
-    """The named columns of a reference list, upper case, blank rows skipped."""
-    with open(Path(ref_dir) / filename, newline="", encoding="utf-8-sig") as file:
+    """The named columns of a reference list, from the cache while it is current.
+
+    The file is parsed again when its size or modified time changes.
+    """
+    path = Path(ref_dir).resolve() / filename
+    status = path.stat()
+    stamp = (status.st_size, status.st_mtime_ns)
+    cached = _reference_cache.get((path, columns))
+    if cached is None or cached[0] != stamp:
+        cached = (stamp, _parse(path, columns))
+        _reference_cache[path, columns] = cached
+    return cached[1]
+
+
+def _parse(path, columns):
+    """The named columns of a CSV file, upper case, blank rows skipped."""
+    with open(path, newline="", encoding="utf-8-sig") as file:
         reader = csv.DictReader(file)
         missing = set(columns) - set(reader.fieldnames or ())
         if missing:
-            raise ValueError(f"{filename} lacks columns {sorted(missing)}")
+            raise ValueError(f"{path.name} lacks columns {sorted(missing)}")
         rows = []
         for line in reader:
             row = tuple((line[column] or "").strip().upper() for column in columns)
             if not any(row):
                 continue
             if not all(row):
-                raise ValueError(f"{filename} line {reader.line_num} is incomplete")
+                raise ValueError(f"{path.name} line {reader.line_num} is incomplete")
             rows.append(row)
-    return rows
+    return tuple(rows)
 
 
 def _chain_index(chains):
