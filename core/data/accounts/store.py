@@ -9,7 +9,7 @@ import sqlite3
 from collections import namedtuple
 from functools import lru_cache
 
-LAYOUT_VERSION = 1
+LAYOUT_VERSION = 2
 
 _LAYOUT = (
     """CREATE TABLE IF NOT EXISTS schema_version (
@@ -18,7 +18,7 @@ _LAYOUT = (
     """CREATE TABLE IF NOT EXISTS accounts (
         account_id TEXT NOT NULL PRIMARY KEY,
         name TEXT NOT NULL,
-        mode TEXT NOT NULL CHECK (mode IN ('paper', 'live')),
+        mode TEXT NOT NULL CHECK (mode IN ('paper', 'live', 'backtest')),
         start_date TEXT NOT NULL,
         start_capital REAL NOT NULL,
         risk_per_trade_pct REAL NOT NULL,
@@ -94,7 +94,7 @@ _LAYOUT = (
         UNIQUE (account_id, symbol)
     )""",
     """CREATE TABLE IF NOT EXISTS closed_trades (
-        trade_id INTEGER PRIMARY KEY,
+        trade_id TEXT PRIMARY KEY,
         account_id TEXT NOT NULL REFERENCES accounts (account_id),
         strategy_id TEXT NOT NULL,
         symbol TEXT NOT NULL,
@@ -267,6 +267,27 @@ def latest_daily(conn, account_id):
     ).fetchone()
 
 
+def history(conn, account_id):
+    """Everything saved for an account, each list oldest first.
+
+    A dict with the keys daily, fills, closed_trades, tickets and positions.
+    """
+    orders = {
+        "daily": "date",
+        "fills": "date, fill_id",
+        "closed_trades": "exit_date, trade_id",
+        "tickets": "signal_date, strategy_id, rank, symbol",
+        "positions": "entry_date, symbol",
+    }
+    return {
+        table: conn.execute(
+            f"SELECT * FROM {table} WHERE account_id = ? ORDER BY {order}",
+            (account_id,),
+        ).fetchall()
+        for table, order in orders.items()
+    }
+
+
 def create_account(
     conn,
     account_id,
@@ -338,6 +359,35 @@ def save_proposals(conn, strategy_id, signal_date, proposals):
     _in_transaction(conn, work)
 
 
+def clear_history(conn, account_id):
+    """Delete everything saved day by day for a backtest account, in one transaction.
+
+    Its tickets, positions, fills, closed trades and daily rows go, and every
+    saved proposal of the strategies it runs. The account and its strategies
+    stay. Unless the account's mode is backtest, ValueError and nothing goes.
+    """
+
+    def work(conn):
+        row = conn.execute(
+            "SELECT mode FROM accounts WHERE account_id = ?", (account_id,)
+        ).fetchone()
+        if row is None or row.mode != "backtest":
+            found = "no such account" if row is None else f"its mode is {row.mode}"
+            raise ValueError(
+                f"cannot clear {account_id}: {found}; only a backtest account "
+                "can be cleared"
+            )
+        for table in ("tickets", "positions", "fills", "closed_trades", "daily"):
+            conn.execute(f"DELETE FROM {table} WHERE account_id = ?", (account_id,))
+        conn.execute(
+            "DELETE FROM proposals WHERE strategy_id IN "
+            "(SELECT strategy_id FROM account_strategies WHERE account_id = ?)",
+            (account_id,),
+        )
+
+    _in_transaction(conn, work)
+
+
 def save_day(conn, account_id, date, changes):
     """Apply one account's changes for one day in a single transaction.
 
@@ -352,8 +402,8 @@ def save_day(conn, account_id, date, changes):
     positions_insert  New positions, full rows including position_id.
     positions_update  position_id and the changed columns.
     positions_remove  A list of position_id values.
-    closed_trades     The day's finished round trips. exit_date is filled in;
-                      trade_id is assigned by the store.
+    closed_trades     The day's finished round trips, each with its trade_id.
+                      exit_date is filled in.
     daily             A list holding exactly one row: equity, cash,
                       holdings_value, open_positions, warnings. date is filled
                       in.
@@ -413,17 +463,20 @@ def save_day(conn, account_id, date, changes):
 
         # Fills and closed trades belong to the day, so a re-save replaces them.
         for table, date_column, assigned in (
-            ("fills", "date", "fill_id"),
-            ("closed_trades", "exit_date", "trade_id"),
+            ("fills", "date", {"fill_id"}),
+            ("closed_trades", "exit_date", set()),
         ):
             conn.execute(
                 f"DELETE FROM {table} "
                 f"WHERE account_id = ? AND {date_column} = ?",
                 (account_id, date),
             )
-            columns = _columns(conn, table) - {assigned}
+            columns = _columns(conn, table) - assigned
             for item in changes.get(table, ()):
                 row = _owned(item, {**owner, date_column: date})
+                # SQLite lets a text primary key be null, so it is asked for here.
+                if table == "closed_trades" and not row.get("trade_id"):
+                    raise ValueError("a closed_trades row needs trade_id")
                 _insert(conn, table, columns, row)
 
         conn.execute(

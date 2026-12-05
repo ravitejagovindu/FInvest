@@ -100,6 +100,8 @@ def close_position(position, as_of, price_before_slippage, reason, settings, fla
         "reason": reason,
     }
     trade = {
+        # A position closes once: the same id in every rerun and in every account.
+        "trade_id": f"{position['position_id']}:{as_of}",
         "strategy_id": position["strategy_id"],
         "symbol": position["symbol"],
         "sector": position["sector"],

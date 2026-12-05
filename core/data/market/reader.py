@@ -5,6 +5,9 @@ never visible. Dates are ISO text (YYYY-MM-DD); date objects are accepted.
 
 A stock may be asked for by any name in its rename chain. Its history is
 returned under the newest one.
+
+A database can be loaded into memory (load_into_memory). Every function then
+answers for that db_path from the copy, with the same results.
 """
 
 import csv
@@ -13,6 +16,8 @@ from collections import namedtuple
 from contextlib import closing
 from datetime import date
 from pathlib import Path
+
+from . import memory
 
 INDEX_SYMBOL = "NIFTY50_INDEX"
 
@@ -26,6 +31,8 @@ Action = namedtuple("Action", "ex_date action_type factor")
 
 # Parsed reference lists: {(file path, columns): ((size, modified time), rows)}.
 _reference_cache = {}
+# The databases loaded into memory: {resolved db path: memory.Snapshot}.
+_loaded = {}
 
 
 class DuplicateBarsError(ValueError):
@@ -39,11 +46,36 @@ class DuplicateBarsError(ValueError):
         super().__init__(f"same-date bars in a rename chain: {listed}")
 
 
+def load_into_memory(db_path, ref_dir, last_date):
+    """Read the database up to last_date once, and answer from memory after.
+
+    The stock and index bars, the corporate actions and the non-EQ rows are
+    kept until release_memory. Asking this db_path about a date after last_date
+    is then a ValueError. The reference lists are read as before. Loading a
+    database again replaces its copy.
+    """
+    last_date = _day(last_date)
+    release_memory(db_path)
+    _loaded[_key(db_path)] = memory.Snapshot(db_path, last_date)
+
+
+def release_memory(db_path=None):
+    """Free the copy of one database, or of all of them."""
+    keys = list(_loaded) if db_path is None else [_key(db_path)]
+    for key in keys:
+        snapshot = _loaded.pop(key, None)
+        if snapshot is not None:
+            snapshot.close()
+
+
 def sessions(db_path, as_of, start=None, end=None):
     """The session dates from start to end inclusive, oldest first."""
     as_of = _day(as_of)
     last = as_of if end is None else min(_day(end), as_of)
     first = "" if start is None else _day(start)
+    snapshot = _snapshot(db_path, as_of)
+    if snapshot is not None:
+        return snapshot.dates(INDEX_SYMBOL, first, last)
     rows = _query(
         db_path,
         "SELECT trade_date FROM market_data_lake "
@@ -56,13 +88,19 @@ def sessions(db_path, as_of, start=None, end=None):
 def symbols(db_path, ref_dir, as_of):
     """The stocks with at least one bar, each under its newest name."""
     chains = _chain_index(rename_chains(ref_dir))
-    rows = _query(
-        db_path,
-        "SELECT DISTINCT symbol FROM market_data_lake "
-        "WHERE trade_date <= ? AND symbol <> ?",
-        (_day(as_of), INDEX_SYMBOL),
-    )
-    return sorted({chains.get(name, (name,))[-1] for (name,) in rows})
+    as_of = _day(as_of)
+    snapshot = _snapshot(db_path, as_of)
+    if snapshot is not None:
+        found = [name for name in snapshot.symbols(as_of) if name != INDEX_SYMBOL]
+    else:
+        rows = _query(
+            db_path,
+            "SELECT DISTINCT symbol FROM market_data_lake "
+            "WHERE trade_date <= ? AND symbol <> ?",
+            (as_of, INDEX_SYMBOL),
+        )
+        found = [name for (name,) in rows]
+    return sorted({chains.get(name, (name,))[-1] for name in found})
 
 
 def bars(db_path, ref_dir, symbol, as_of, start=None):
@@ -75,23 +113,32 @@ def bars(db_path, ref_dir, symbol, as_of, start=None):
     as_of = _day(as_of)
     names = _chain(ref_dir, symbol)
     marks = _marks(names)
-    with closing(_connect(db_path)) as conn:
-        rows = conn.execute(
-            "SELECT trade_date, open_raw, high_raw, low_raw, close_raw, "
-            "volume_raw, symbol FROM market_data_lake "
-            f"WHERE symbol IN ({marks}) AND trade_date <= ? "
-            "ORDER BY trade_date, symbol",
-            (*names, as_of),
-        ).fetchall()
-        actions = conn.execute(
-            "SELECT ex_date, action_type, ratio_numerator, ratio_denominator "
-            "FROM corporate_actions_log "
-            f"WHERE symbol IN ({marks}) AND ex_date <= ? "
-            "AND action_type IN ('SPLIT', 'BONUS') ORDER BY ex_date",
-            (*names, as_of),
-        ).fetchall()
+    bar_sql = (
+        "SELECT trade_date, open_raw, high_raw, low_raw, close_raw, "
+        "volume_raw, symbol FROM market_data_lake "
+        f"WHERE symbol IN ({marks}) AND trade_date <= ? "
+        "ORDER BY trade_date, symbol"
+    )
+    action_sql = (
+        "SELECT ex_date, action_type, ratio_numerator, ratio_denominator "
+        "FROM corporate_actions_log "
+        f"WHERE symbol IN ({marks}) AND ex_date <= ? "
+        "AND action_type IN ('SPLIT', 'BONUS') ORDER BY ex_date"
+    )
+    values = (*names, as_of)
+    snapshot = _snapshot(db_path, as_of)
+    if snapshot is None:
+        with closing(_connect(db_path)) as conn:
+            rows = conn.execute(bar_sql, values).fetchall()
+            actions = conn.execute(action_sql, values).fetchall()
+        dated = ((row[0], row[6]) for row in rows)
+    else:
+        # Only the bars asked for: the older ones do not change their factors.
+        rows = snapshot.rows(names, "" if start is None else _day(start), as_of)
+        actions = snapshot.query_actions(action_sql, values)
+        dated = snapshot.dated_symbols(names, as_of) if snapshot.may_repeat(names) else ()
 
-    duplicates = _duplicates(names, ((row[0], row[6]) for row in rows))
+    duplicates = _duplicates(names, dated)
     if duplicates:
         raise DuplicateBarsError(duplicates)
 
@@ -131,14 +178,19 @@ def corporate_actions(db_path, ref_dir, symbol, after, as_of):
     left out.
     """
     names = _chain(ref_dir, symbol)
-    rows = _query(
-        db_path,
+    sql = (
         "SELECT ex_date, action_type, ratio_numerator, ratio_denominator "
         "FROM corporate_actions_log "
         f"WHERE symbol IN ({_marks(names)}) AND ex_date > ? AND ex_date <= ? "
-        "AND action_type NOT LIKE '%DIVIDEND%' ORDER BY ex_date, action_type",
-        (*names, _day(after), _day(as_of)),
+        "AND action_type NOT LIKE '%DIVIDEND%' ORDER BY ex_date, action_type"
     )
+    after, as_of = _day(after), _day(as_of)
+    values = (*names, after, as_of)
+    snapshot = _snapshot(db_path, as_of)
+    if snapshot is None:
+        rows = _query(db_path, sql, values)
+    else:
+        rows = snapshot.query_actions(sql, values)
     result = []
     for ex_date, action_type, numerator, denominator in rows:
         factor = None
@@ -151,11 +203,15 @@ def corporate_actions(db_path, ref_dir, symbol, after, as_of):
 def first_bar_date(db_path, ref_dir, symbol, as_of):
     """The date of the stock's first bar, or None if it has none yet."""
     names = _chain(ref_dir, symbol)
+    as_of = _day(as_of)
+    snapshot = _snapshot(db_path, as_of)
+    if snapshot is not None:
+        return snapshot.first_date(names, as_of)
     rows = _query(
         db_path,
         "SELECT MIN(trade_date) FROM market_data_lake "
         f"WHERE symbol IN ({_marks(names)}) AND trade_date <= ?",
-        (*names, _day(as_of)),
+        (*names, as_of),
     )
     return rows[0][0]
 
@@ -169,9 +225,13 @@ def traded_non_eq(db_path, ref_dir, symbol, trade_date, as_of):
     Old names are fixed identity: they are looked up regardless of as_of.
     """
     trade_date, as_of = _day(trade_date), _day(as_of)
+    snapshot = _snapshot(db_path, as_of)
     if trade_date > as_of:
         return False
     names = _chain(ref_dir, symbol)
+    if snapshot is not None:
+        names = (*names, *snapshot.source_symbols(names))
+        return snapshot.traded_non_eq(names, trade_date)
     with closing(_connect(db_path)) as conn:
         recorded = conn.execute(
             "SELECT DISTINCT source_symbol FROM market_data_lake "
@@ -193,6 +253,11 @@ def rename_duplicates(db_path, ref_dir, as_of):
     """Every date on which two linked symbols both have a bar."""
     as_of = _day(as_of)
     found = []
+    snapshot = _snapshot(db_path, as_of)
+    if snapshot is not None:
+        for names in rename_chains(ref_dir).values():
+            found.extend(_duplicates(names, snapshot.dated_symbols(names, as_of)))
+        return found
     with closing(_connect(db_path)) as conn:
         for names in rename_chains(ref_dir).values():
             rows = conn.execute(
@@ -263,6 +328,23 @@ def sector(ref_dir, symbol):
 def _day(value):
     """The value as ISO date text; anything else is an error."""
     return date.fromisoformat(str(value)).isoformat()
+
+
+def _key(db_path):
+    return str(Path(db_path).resolve())
+
+
+def _snapshot(db_path, as_of):
+    """The in-memory copy of the database, or None if it is not loaded.
+
+    A copy that does not reach as_of is an error.
+    """
+    if not _loaded:
+        return None
+    snapshot = _loaded.get(_key(db_path))
+    if snapshot is not None:
+        snapshot.check(as_of)
+    return snapshot
 
 
 def _connect(db_path):
