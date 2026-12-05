@@ -39,7 +39,10 @@ def apply_actions(position, actions, open_price):
         position["exit_state"] = json.dumps(state)
         position["trailing_reference"] = state.get("highest_close")
         cash += fraction * open_price
-        position["gross_pnl"] += fraction * (open_price - position["entry_price"])
+    if cash:
+        # Once, after all the actions: each fraction is in its own share basis, so
+        # the total cash is restated as shares at today's open and the final entry.
+        position["gross_pnl"] += cash / open_price * (open_price - position["entry_price"])
     return position, cash, flags
 
 
