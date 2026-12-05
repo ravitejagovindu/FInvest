@@ -24,10 +24,10 @@ Sale = namedtuple("Sale", "fill trade proceeds")
 Stepped = namedtuple("Stepped", "position sale cash flags")
 
 
-def step_position(position, as_of, previous_day, exit_settings, settings, market):
+def step_position(position, as_of, is_new, exit_settings, settings, market):
     """Take one open position through today: stale exit, actions, then stepping.
 
-    previous_day is None for a position that has no corporate actions due. The
+    A position that is new, filled today, has no corporate actions due. The
     position passed in is not changed.
     """
     db_path, ref_dir = market["db_path"], market["ref_dir"]
@@ -39,8 +39,11 @@ def step_position(position, as_of, previous_day, exit_settings, settings, market
     bar = history[-1]
 
     cash, flags = 0.0, []
-    if previous_day is not None:
-        actions = reader.corporate_actions(db_path, ref_dir, symbol, previous_day, as_of)
+    if not is_new and len(history) > 1:
+        # Due since the stock's previous bar, so that an action whose ex-date
+        # had no bar is not lost.
+        previous_bar = history[-2].trade_date
+        actions = reader.corporate_actions(db_path, ref_dir, symbol, previous_bar, as_of)
         position, cash, flags = apply_actions(position, actions, bar.open)
         position["flags"] = _add_flags(position["flags"], flags)
 
@@ -82,7 +85,8 @@ def close_position(position, as_of, price_before_slippage, reason, settings, fla
     value = shares * price
     sell_costs = risks.sell_cost(value, settings["costs"])
     costs = position["costs_paid"] + sell_costs
-    gross = (price - position["entry_price"]) * position["shares_initial"]
+    # The position's own gross_pnl holds the gain on fractional shares paid in cash.
+    gross = position["gross_pnl"] + (price - position["entry_price"]) * shares
     net = gross - costs
     fill = {
         "ticket_id": None,

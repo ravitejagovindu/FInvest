@@ -74,7 +74,7 @@ def run_day(
         stepped = step_position(
             before,
             as_of,
-            None if is_new else previous_day,
+            is_new,
             exit_settings,
             settings,
             market,
