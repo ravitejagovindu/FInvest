@@ -18,7 +18,7 @@ _LAYOUT = (
     """CREATE TABLE IF NOT EXISTS accounts (
         account_id TEXT NOT NULL PRIMARY KEY,
         name TEXT NOT NULL,
-        mode TEXT NOT NULL CHECK (mode IN ('paper', 'live')),
+        mode TEXT NOT NULL CHECK (mode IN ('paper', 'live', 'backtest')),
         start_date TEXT NOT NULL,
         start_capital REAL NOT NULL,
         risk_per_trade_pct REAL NOT NULL,
@@ -267,6 +267,27 @@ def latest_daily(conn, account_id):
     ).fetchone()
 
 
+def history(conn, account_id):
+    """Everything saved for an account, each list oldest first.
+
+    A dict with the keys daily, fills, closed_trades, tickets and positions.
+    """
+    orders = {
+        "daily": "date",
+        "fills": "date, fill_id",
+        "closed_trades": "exit_date, trade_id",
+        "tickets": "signal_date, strategy_id, rank, symbol",
+        "positions": "entry_date, symbol",
+    }
+    return {
+        table: conn.execute(
+            f"SELECT * FROM {table} WHERE account_id = ? ORDER BY {order}",
+            (account_id,),
+        ).fetchall()
+        for table, order in orders.items()
+    }
+
+
 def create_account(
     conn,
     account_id,
@@ -334,6 +355,20 @@ def save_proposals(conn, strategy_id, signal_date, proposals):
             columns = _columns(conn, "proposals")
             for proposal in proposals:
                 _insert(conn, "proposals", columns, _owned(proposal, key))
+
+    _in_transaction(conn, work)
+
+
+def clear_history(conn, account_id):
+    """Delete everything saved day by day for an account, in one transaction.
+
+    Its tickets, positions, fills, closed trades and daily rows go. The account,
+    its strategies and the proposals stay.
+    """
+
+    def work(conn):
+        for table in ("tickets", "positions", "fills", "closed_trades", "daily"):
+            conn.execute(f"DELETE FROM {table} WHERE account_id = ?", (account_id,))
 
     _in_transaction(conn, work)
 
