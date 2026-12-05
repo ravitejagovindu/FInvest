@@ -37,6 +37,9 @@ _SCHEMA = {
         "min_adtv_cr": _ABOVE_ZERO,
         "min_listing_age_trading_days": _COUNT,
     },
+    "engine": {
+        "stale_exit_sessions": _COUNT,
+    },
 }
 
 
