@@ -9,7 +9,7 @@ import sqlite3
 from collections import namedtuple
 from functools import lru_cache
 
-LAYOUT_VERSION = 1
+LAYOUT_VERSION = 2
 
 _LAYOUT = (
     """CREATE TABLE IF NOT EXISTS schema_version (
@@ -94,7 +94,7 @@ _LAYOUT = (
         UNIQUE (account_id, symbol)
     )""",
     """CREATE TABLE IF NOT EXISTS closed_trades (
-        trade_id INTEGER PRIMARY KEY,
+        trade_id TEXT PRIMARY KEY,
         account_id TEXT NOT NULL REFERENCES accounts (account_id),
         strategy_id TEXT NOT NULL,
         symbol TEXT NOT NULL,
@@ -402,8 +402,8 @@ def save_day(conn, account_id, date, changes):
     positions_insert  New positions, full rows including position_id.
     positions_update  position_id and the changed columns.
     positions_remove  A list of position_id values.
-    closed_trades     The day's finished round trips. exit_date is filled in;
-                      trade_id is assigned by the store.
+    closed_trades     The day's finished round trips, each with its trade_id.
+                      exit_date is filled in.
     daily             A list holding exactly one row: equity, cash,
                       holdings_value, open_positions, warnings. date is filled
                       in.
@@ -463,17 +463,20 @@ def save_day(conn, account_id, date, changes):
 
         # Fills and closed trades belong to the day, so a re-save replaces them.
         for table, date_column, assigned in (
-            ("fills", "date", "fill_id"),
-            ("closed_trades", "exit_date", "trade_id"),
+            ("fills", "date", {"fill_id"}),
+            ("closed_trades", "exit_date", set()),
         ):
             conn.execute(
                 f"DELETE FROM {table} "
                 f"WHERE account_id = ? AND {date_column} = ?",
                 (account_id, date),
             )
-            columns = _columns(conn, table) - {assigned}
+            columns = _columns(conn, table) - assigned
             for item in changes.get(table, ()):
                 row = _owned(item, {**owner, date_column: date})
+                # SQLite lets a text primary key be null, so it is asked for here.
+                if table == "closed_trades" and not row.get("trade_id"):
+                    raise ValueError("a closed_trades row needs trade_id")
                 _insert(conn, table, columns, row)
 
         conn.execute(

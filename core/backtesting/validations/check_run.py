@@ -1,7 +1,6 @@
 """The run of all the checks."""
 
 from . import cash_equity, prices_in_range, tickets_positions, trades_fills
-from .failure import Failure
 
 
 def check_run(history, account, market, sessions, slippage_pct):
