@@ -1,7 +1,6 @@
-"""Price calculations on plain sequences of numbers, oldest first."""
+"""Average true range."""
 
 import math
-import statistics
 
 # ATR looks no further back than this, so every day is computed the same way.
 ATR_MAX_BARS = 252
@@ -35,18 +34,3 @@ def atr(highs, lows, closes, period=14):
     for true_range in ranges[period:]:
         average = (average * (period - 1) + true_range) / period
     return average if math.isfinite(average) else None
-
-
-def log_return_volatility(closes):
-    """The sample standard deviation of the daily log returns of the closes."""
-    if len(closes) < 3:
-        raise ValueError(f"volatility needs at least 3 closes, not {len(closes)}")
-    if not all(math.isfinite(close) and close > 0 for close in closes):
-        raise ValueError("volatility needs closes that are finite and above 0")
-    returns = [math.log(later / earlier) for earlier, later in zip(closes, closes[1:])]
-    return statistics.stdev(returns)
-
-
-def total_return(later_close, earlier_close):
-    """The return from the earlier close to the later one, as a fraction."""
-    return later_close / earlier_close - 1
