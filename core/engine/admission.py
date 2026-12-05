@@ -107,7 +107,10 @@ def admit(proposals, as_of, account, equity, open_positions, market):
 def _ticket(proposal, as_of, account, ref_dir):
     """A pending ticket for the proposal, not yet sized."""
     return {
-        "ticket_id": f"{proposal['strategy_id']}:{proposal['symbol']}:{as_of}",
+        "ticket_id": (
+            f"{account['account_id']}:{proposal['strategy_id']}:"
+            f"{proposal['symbol']}:{as_of}"
+        ),
         "account_id": account["account_id"],
         "strategy_id": proposal["strategy_id"],
         "signal_date": as_of,

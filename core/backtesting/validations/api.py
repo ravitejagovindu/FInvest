@@ -1,3 +1,4 @@
 """The public door to the validations."""
 
-from .failure import Failure, check_run
+from .check_run import check_run
+from .failure import Failure

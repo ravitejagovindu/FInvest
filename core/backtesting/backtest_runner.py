@@ -132,6 +132,11 @@ def _set_up_account(conn, account_id, start, details):
             store.attach_strategy(conn, account_id, strategy.ID, start)
         saved = _account_row(conn, account_id)
     else:
+        if saved["mode"] != _MODE:
+            raise Refused(
+                f"account {account_id} has mode {saved['mode']}, not {_MODE}. "
+                "Use another account id"
+            )
         differing = [
             f"{key} is {saved[key]}, not {value}"
             for key, value in given.items()

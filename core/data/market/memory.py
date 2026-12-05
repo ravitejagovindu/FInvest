@@ -11,6 +11,8 @@ from array import array
 from bisect import bisect_left, bisect_right
 from contextlib import closing
 from datetime import date
+from itertools import islice
+from operator import eq, le
 from pathlib import Path
 
 _ACTIONS = "corporate_actions_log"
@@ -55,7 +57,7 @@ class _Column:
                 for new, old in enumerate(order)
                 if old in self.other
             }
-        self.values = array(self.values.typecode, (self.values[i] for i in order))
+        self.values = array(self.values.typecode, map(self.values.__getitem__, order))
 
 
 class _Stock:
@@ -76,10 +78,12 @@ class _Stock:
         # Whether some date has more than one bar.
         self.repeated = False
 
-    def append(self, day, values):
-        self.dates.append(day)
-        for column, value in zip(self.columns, values):
-            column.append(value)
+    def appenders(self):
+        """The append of the dates and of each column's array, for loading.
+
+        They hold only until finish, which may replace the arrays.
+        """
+        return (self.dates.append, *(column.values.append for column in self.columns))
 
     def has_odd_values(self):
         return any(column.other for column in self.columns)
@@ -87,12 +91,12 @@ class _Stock:
     def finish(self):
         """Put the bars in date order and note any repeated date."""
         dates = self.dates
-        if any(dates[i] > dates[i + 1] for i in range(len(dates) - 1)):
+        if not all(map(le, dates, islice(dates, 1, None))):
             order = sorted(range(len(dates)), key=dates.__getitem__)
             for column in self.columns:
                 column.reorder(order)
-            self.dates = dates = array("i", (dates[i] for i in order))
-        self.repeated = any(dates[i] == dates[i + 1] for i in range(len(dates) - 1))
+            self.dates = dates = array("i", map(dates.__getitem__, order))
+        self.repeated = any(map(eq, dates, islice(dates, 1, None)))
 
 
 class Snapshot:
@@ -227,9 +231,11 @@ class Snapshot:
 
     def _load_bars(self, conn):
         numbers = {}
+        # {symbol: its appenders}, so that the usual bar costs no method lookups.
+        adders = {}
         last = self.last_date
         # Every date is read: the recorded older names count whatever their date.
-        for symbol, trade_date, source, *values in conn.execute(
+        for symbol, trade_date, source, open_, high, low, close, volume in conn.execute(
             "SELECT symbol, trade_date, source_symbol, open_raw, high_raw, low_raw, "
             "close_raw, volume_raw FROM market_data_lake"
         ):
@@ -241,10 +247,29 @@ class Snapshot:
             if day is None:
                 day = numbers[trade_date] = _stored_number(symbol, trade_date)
                 self._text[day] = trade_date
-            stock = self._stocks.get(symbol)
-            if stock is None:
+            found = adders.get(symbol)
+            if found is None:
                 stock = self._stocks[symbol] = _Stock()
-            stock.append(day, values)
+                found = adders[symbol] = stock.appenders()
+            add_day, add_open, add_high, add_low, add_close, add_volume = found
+            if (
+                type(open_) is type(high) is type(low) is type(close) is float
+                and type(volume) is int
+            ):
+                add_open(open_)
+                add_high(high)
+                add_low(low)
+                add_close(close)
+                add_volume(volume)
+            else:
+                # An empty or oddly typed value: each column sorts out its own.
+                values = (open_, high, low, close, volume)
+                for column, value in zip(self._stocks[symbol].columns, values):
+                    column.append(value)
+            add_day(day)
+        # The appenders hold the arrays, which finish may replace: let them go.
+        adders = found = None
+        add_day = add_open = add_high = add_low = add_close = add_volume = None
         for stock in self._stocks.values():
             stock.finish()
 

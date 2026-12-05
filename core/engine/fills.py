@@ -51,7 +51,7 @@ def fill_ticket(ticket, as_of, account, equity, cash, held, exit_settings, setti
     costs = risks.buy_cost(shares * price, settings["costs"])
     rule = exit_settings[ticket["strategy_id"]]["rule"]
     state = exits.initial_state(rule, price)
-    position_id = f"{ticket['strategy_id']}:{symbol}:{as_of}"
+    position_id = f"{account['account_id']}:{ticket['strategy_id']}:{symbol}:{as_of}"
     position = {
         "position_id": position_id,
         "account_id": account["account_id"],

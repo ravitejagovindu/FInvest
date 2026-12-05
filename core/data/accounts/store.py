@@ -360,15 +360,30 @@ def save_proposals(conn, strategy_id, signal_date, proposals):
 
 
 def clear_history(conn, account_id):
-    """Delete everything saved day by day for an account, in one transaction.
+    """Delete everything saved day by day for a backtest account, in one transaction.
 
-    Its tickets, positions, fills, closed trades and daily rows go. The account,
-    its strategies and the proposals stay.
+    Its tickets, positions, fills, closed trades and daily rows go, and every
+    saved proposal of the strategies it runs. The account and its strategies
+    stay. Unless the account's mode is backtest, ValueError and nothing goes.
     """
 
     def work(conn):
+        row = conn.execute(
+            "SELECT mode FROM accounts WHERE account_id = ?", (account_id,)
+        ).fetchone()
+        if row is None or row.mode != "backtest":
+            found = "no such account" if row is None else f"its mode is {row.mode}"
+            raise ValueError(
+                f"cannot clear {account_id}: {found}; only a backtest account "
+                "can be cleared"
+            )
         for table in ("tickets", "positions", "fills", "closed_trades", "daily"):
             conn.execute(f"DELETE FROM {table} WHERE account_id = ?", (account_id,))
+        conn.execute(
+            "DELETE FROM proposals WHERE strategy_id IN "
+            "(SELECT strategy_id FROM account_strategies WHERE account_id = ?)",
+            (account_id,),
+        )
 
     _in_transaction(conn, work)
 
