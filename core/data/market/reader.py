@@ -21,6 +21,8 @@ Bar = namedtuple(
     "Bar", "symbol trade_date open high low close close_raw volume_raw traded_as"
 )
 Duplicate = namedtuple("Duplicate", "symbols trade_date")
+# factor is the price factor of a split or bonus, None for any other action.
+Action = namedtuple("Action", "ex_date action_type factor")
 
 # Parsed reference lists: {(file path, columns): ((size, modified time), rows)}.
 _reference_cache = {}
@@ -118,6 +120,31 @@ def bars(db_path, ref_dir, symbol, as_of, start=None):
     if start is not None:
         first = _day(start)
         result = [bar for bar in result if bar.trade_date >= first]
+    return result
+
+
+def corporate_actions(db_path, ref_dir, symbol, after, as_of):
+    """The actions of a stock with an ex-date after `after` and up to as_of.
+
+    Oldest first, from all its names. A split or bonus carries the price factor
+    used to adjust the bars; any other action has the factor None. Dividends are
+    left out.
+    """
+    names = _chain(ref_dir, symbol)
+    rows = _query(
+        db_path,
+        "SELECT ex_date, action_type, ratio_numerator, ratio_denominator "
+        "FROM corporate_actions_log "
+        f"WHERE symbol IN ({_marks(names)}) AND ex_date > ? AND ex_date <= ? "
+        "AND action_type NOT LIKE '%DIVIDEND%' ORDER BY ex_date, action_type",
+        (*names, _day(after), _day(as_of)),
+    )
+    result = []
+    for ex_date, action_type, numerator, denominator in rows:
+        factor = None
+        if action_type in ("SPLIT", "BONUS"):
+            factor = _factor(names[-1], ex_date, action_type, numerator, denominator)
+        result.append(Action(ex_date, action_type, factor))
     return result
 
 

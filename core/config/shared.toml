@@ -20,3 +20,6 @@ max_entry_gap_up_pct = 3.0            # largest gap up allowed for an entry
 adtv_window_days = 20                 # days in the average daily traded value (ADTV) window
 min_adtv_cr = 25.0                    # minimum average daily traded value
 min_listing_age_trading_days = 252    # minimum listing age in trading days
+
+[engine]
+stale_exit_sessions = 20              # sessions without a bar before a held stock is closed
