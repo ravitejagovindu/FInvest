@@ -170,19 +170,21 @@ def bars(db_path, ref_dir, symbol, as_of, start=None):
     return result
 
 
-def corporate_actions(db_path, ref_dir, symbol, after, as_of):
+def corporate_actions(db_path, ref_dir, symbol, after, as_of, include_dividends=False):
     """The actions of a stock with an ex-date after `after` and up to as_of.
 
     Oldest first, from all its names. A split or bonus carries the price factor
     used to adjust the bars; any other action has the factor None. Dividends are
-    left out.
+    left out unless include_dividends is True; then they are returned too, with
+    the factor None.
     """
     names = _chain(ref_dir, symbol)
+    skip = "" if include_dividends else "AND action_type NOT LIKE '%DIVIDEND%' "
     sql = (
         "SELECT ex_date, action_type, ratio_numerator, ratio_denominator "
         "FROM corporate_actions_log "
         f"WHERE symbol IN ({_marks(names)}) AND ex_date > ? AND ex_date <= ? "
-        "AND action_type NOT LIKE '%DIVIDEND%' ORDER BY ex_date, action_type"
+        f"{skip}ORDER BY ex_date, action_type"
     )
     after, as_of = _day(after), _day(as_of)
     values = (*names, after, as_of)

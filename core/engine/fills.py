@@ -28,7 +28,9 @@ def fill_ticket(ticket, as_of, account, equity, cash, held, exit_settings, setti
     if not today or held:
         return _blocked(ticket, "NO_BAR_OR_ALREADY_HELD", cash)
     yesterday = date.fromisoformat(as_of) - timedelta(days=1)
-    if reader.corporate_actions(db_path, ref_dir, symbol, yesterday, as_of):
+    if reader.corporate_actions(
+        db_path, ref_dir, symbol, yesterday, as_of, include_dividends=True
+    ):
         return _blocked(ticket, "CORP_ACTION_ON_EXEC_DATE", cash)
     open_price = today[-1].open
     if open_price <= stop:
