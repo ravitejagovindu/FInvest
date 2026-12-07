@@ -4,7 +4,7 @@ python -m scripts.daily_ingestor --data-dir <live folder> [--config <file>]
     [--date YYYY-MM-DD]
 
 The only writer of the market database. Each day it loads is one job_runs row,
-left IN_PROGRESS for the suggestion runner to close. Exit codes: 0 done or
+which it closes itself: SUCCESS when the day is loaded, FAILED when it fails. Exit codes: 0 done or
 nothing due, 1 a day failed after its retries, 2 cannot start (bad arguments,
 data or config), 6 every due day was a holiday, 7 a run is already in progress.
 """
@@ -805,7 +805,9 @@ def _run(accounts, market, cfg, requested):
         )
         if notes:
             message += "; " + "; ".join(notes)
-        store.update_job_run(accounts, row_id, message=message)
+        store.update_job_run(
+            accounts, row_id, status="SUCCESS", finished=_now_text(), message=message
+        )
         loaded.append([day, row_id, message])
         log(f"{day}: {message}")
 
