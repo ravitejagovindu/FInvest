@@ -144,6 +144,8 @@ _LAYOUT = (
         run_date TEXT NOT NULL,
         started TEXT NOT NULL,
         finished TEXT,
+        retries INTEGER NOT NULL DEFAULT 0,
+        status TEXT NOT NULL DEFAULT 'IN_PROGRESS',
         outcome TEXT,
         message TEXT
     )""",
@@ -286,6 +288,56 @@ def history(conn, account_id):
         ).fetchall()
         for table, order in orders.items()
     }
+
+
+def job_runs(conn, status=None, run_date=None):
+    """The evening scripts' rows, newest first, each with its row_id.
+
+    Only rows with the given status and run_date, when those are given.
+    """
+    return conn.execute(
+        "SELECT rowid AS row_id, * FROM job_runs "
+        "WHERE (?1 IS NULL OR status = ?1) AND (?2 IS NULL OR run_date = ?2) "
+        "ORDER BY rowid DESC",
+        (status, None if run_date is None else str(run_date)),
+    ).fetchall()
+
+
+def save_job_run(conn, row):
+    """Add a job_runs row (a dict keyed by column name) and return its row id."""
+    row = dict(row)
+    ids = []
+
+    def work(conn):
+        _insert(conn, "job_runs", _columns(conn, "job_runs"), row)
+        ids.append(conn.execute("SELECT last_insert_rowid() AS id").fetchone().id)
+
+    _in_transaction(conn, work)
+    return ids[0]
+
+
+def update_job_run(conn, row_id, **fields):
+    """Change finished, retries, status, outcome or message of a job_runs row.
+
+    Any other field, no field, or an unknown row id raises ValueError.
+    """
+    allowed = {"finished", "retries", "status", "outcome", "message"}
+    unknown = set(fields) - allowed
+    if unknown or not fields:
+        raise ValueError(
+            f"job_runs can change only {sorted(allowed)}, got {sorted(fields)}"
+        )
+    settings = ", ".join(f"{name} = :{name}" for name in fields)
+
+    def work(conn):
+        cursor = conn.execute(
+            f"UPDATE job_runs SET {settings} WHERE rowid = :row_id",
+            {**fields, "row_id": row_id},
+        )
+        if cursor.rowcount != 1:
+            raise ValueError(f"no job_runs row {row_id!r}")
+
+    _in_transaction(conn, work)
 
 
 def create_account(

@@ -15,6 +15,28 @@ _PCT_ABOVE_ZERO = (float, "above 0 and at most 100", lambda v: 0 < v <= 100)
 _INR = (float, "0 or more", lambda v: v >= 0)
 _ABOVE_ZERO = (float, "above 0", lambda v: v > 0)
 _COUNT = (int, "a whole number of 1 or more", lambda v: v >= 1)
+_COUNT_OR_ZERO = (int, "a whole number of 0 or more", lambda v: v >= 0)
+
+
+def _is_time(value):
+    """True for an HH:MM text such as 19:30."""
+    if not isinstance(value, str) or len(value) != 5 or value[2] != ":":
+        return False
+    hours, minutes = value[:2], value[3:]
+    return (
+        hours.isdigit()
+        and minutes.isdigit()
+        and int(hours) < 24
+        and int(minutes) < 60
+    )
+
+
+_TIME = (str, "a time written HH:MM from 00:00 to 23:59", _is_time)
+_TIMES = (
+    list,
+    "a non-empty list of times written HH:MM, each different",
+    lambda v: len(v) > 0 and all(_is_time(t) for t in v) and len(set(v)) == len(v),
+)
 
 _SCHEMA = {
     "costs": {
@@ -39,6 +61,16 @@ _SCHEMA = {
     },
     "engine": {
         "stale_exit_sessions": _COUNT,
+    },
+    "scheduler": {
+        "slots": _TIMES,
+    },
+    "ingestor": {
+        "retry_wait_minutes": _INR,
+        "max_retries": _COUNT_OR_ZERO,
+        "today_from": _TIME,
+        "download_pause_seconds": _INR,
+        "download_tries": _COUNT,
     },
 }
 
@@ -88,6 +120,12 @@ def _check_names(path, found, expected, kind, prefix):
 def _check_value(path, name, value, rule):
     """Return `value` as the rule's type, or raise ConfigError."""
     kind, allowed, in_range = rule
+    if kind in (str, list):
+        if not isinstance(value, kind) or not in_range(value):
+            raise ConfigError(
+                f"{path}: {name} must be {allowed}, got {value!r}"
+            )
+        return tuple(value) if kind is list else value
     accepted = (int,) if kind is int else (int, float)
     # bool is a subclass of int, so it has to be refused by name.
     if isinstance(value, bool) or not isinstance(value, accepted):

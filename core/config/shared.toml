@@ -23,3 +23,13 @@ min_listing_age_trading_days = 252    # minimum listing age in trading days
 
 [engine]
 stale_exit_sessions = 20              # sessions without a bar before a held stock is closed
+
+[scheduler]
+slots = ["19:30", "06:00"]            # India times (HH:MM) at which a pass runs, every day
+
+[ingestor]
+retry_wait_minutes = 30               # wait before a failed day is tried again
+max_retries = 3                       # retries of a failed day, after the first try
+today_from = "19:00"                  # India time from which today's session counts as due
+download_pause_seconds = 1.0          # pause between downloads
+download_tries = 4                    # attempts per download address
