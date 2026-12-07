@@ -1,11 +1,12 @@
-"""Scheduler: keeps its own clock and starts the ingestor and the runner.
+"""Scheduler: keeps its own clock and starts the updater, the ingestor and the runner.
 
 python -m scripts.scheduler --data-dir <live folder> [--config <file>]
 
 Runs until stopped. At start-up it runs one pass at once; after that it runs a
 pass once for each slot of [scheduler] slots (India time) when the slot has
-passed and has not run today. A pass starts the ingestor, waits for it, and
-starts the runner only if the ingestor exited 0. It never opens a database.
+passed and has not run today. A pass starts the calendar updater (its exit code
+is only logged), then the ingestor, and starts the runner only if the ingestor
+exited 0. It never opens a database.
 """
 
 import argparse
@@ -21,6 +22,7 @@ from core.config import loader
 INDIA = timezone(timedelta(hours=5, minutes=30))
 
 # The scripts a pass starts, as `python -m` module names.
+UPDATER = "scripts.calendar_updater"
 INGESTOR = "scripts.daily_ingestor"
 RUNNER = "scripts.suggestion_runner"
 
@@ -82,7 +84,12 @@ def _start(module, data_dir, config_path, log):
 
 
 def run_pass(data_dir, config_path, log):
-    """One pass: the ingestor, then the runner if the ingestor exited 0."""
+    """One pass: the updater, the ingestor, then the runner if the ingestor exited 0."""
+    try:
+        code = _start(UPDATER, data_dir, config_path, log)
+        log(f"{UPDATER} exited {code}" + ("" if code == 0 else " (the pass goes on)"))
+    except OSError as exc:
+        log(f"cannot start {UPDATER}: {exc}; the pass goes on")
     try:
         code = _start(INGESTOR, data_dir, config_path, log)
     except OSError as exc:

@@ -6,7 +6,7 @@ python -m scripts.daily_ingestor --data-dir <live folder> [--config <file>]
 The only writer of the market database. Each day it loads is one job_runs row,
 which it closes itself: SUCCESS when the day is loaded, FAILED when it fails. Exit codes: 0 done or
 nothing due, 1 a day failed after its retries, 2 cannot start (bad arguments,
-data or config), 6 every due day was a holiday, 7 a run is already in progress.
+data or config), 6 every due day was a holiday (HOLIDAY rows), 7 a run is already in progress.
 """
 
 import argparse
@@ -29,7 +29,7 @@ from pathlib import Path
 from core.config import loader
 from core.data.accounts import store
 
-# from scripts import holiday_checker  # when the checker is built (see _run)
+from scripts import date_validator
 
 INDIA = timezone(timedelta(hours=5, minutes=30))
 
@@ -620,7 +620,6 @@ def fetch_actions(fetcher, first, last):
     error = "no attempt"
     for wait in _ACTION_WAITS:
         try:
-            fetcher.fetch("https://www.nseindia.com")
             reply = json.loads(fetcher.fetch(url, accept="application/json"))
             if isinstance(reply, list):
                 return reply
@@ -762,13 +761,21 @@ def _run(accounts, market, cfg, requested):
     loaded = []  # [date, job_runs row id, message] of each day loaded
     holidays = 0
     for day in dates:
-        # When the holiday checker is built, an answer of holiday writes a HOLIDAY
-        # row with the holiday name in `message` and moves to the next date,
-        # without any download:
-        #
-        # if holiday_checker.is_holiday(day):
-        #     holidays += 1
-        #     continue
+        if requested is None:  # --date ignores the calendar tables
+            if store.job_runs(accounts, status="HOLIDAY", run_date=day):
+                holidays += 1
+                continue
+            name = date_validator.holiday(market, day)
+            if name is not None:
+                stamp = _now_text()
+                store.save_job_run(
+                    accounts,
+                    {"run_date": day, "started": stamp, "finished": stamp,
+                     "status": "HOLIDAY", "retries": 0, "message": name},
+                )
+                log(f"{day}: holiday ({name})")
+                holidays += 1
+                continue
         row_id = store.save_job_run(
             accounts,
             {"run_date": day, "started": _now_text(), "status": "IN_PROGRESS", "retries": 0},
