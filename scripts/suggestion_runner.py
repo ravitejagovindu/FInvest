@@ -17,6 +17,7 @@ from core.config import loader
 from core.data.accounts import store
 from core.engine import api as engine
 from core.strategies.momentum_calm import api as momentum_calm
+from scripts import strategies_info
 
 # The strategy of each strategy id.
 _STRATEGIES = {momentum_calm.ID: momentum_calm}
@@ -50,7 +51,7 @@ def main(argv=None):
         "stale_exit_sessions": cfg["engine"]["stale_exit_sessions"],
     }
     universe = dict(cfg["universe"])
-    with closing(store.open_store(data_dir / "accounts.db")) as conn:
+    with closing(store.open_store(data_dir / "accounts.db", layout=3)) as conn:
         return run(conn, market, settings, universe)
 
 
@@ -59,8 +60,13 @@ def run(conn, market, settings, universe):
 
     An account that fails on a session saves nothing for it and is stopped for
     this pass; its later sessions are neither attempted nor marked. job_runs is
-    only read.
+    only read. First, each strategy's current version is refreshed in the
+    strategies table (a strategy with no row there is left alone).
     """
+    for sid, strategy in _STRATEGIES.items():
+        store.refresh_strategy_version(
+            conn, sid, strategies_info.describe(strategy)["version"]
+        )
     exit_settings = {sid: strategy.EXIT for sid, strategy in _STRATEGIES.items()}
     loaded = sorted({row.run_date for row in store.job_runs(conn, status="SUCCESS")})
     work = []  # (account row as a dict, its strategy ids, sessions to do)
