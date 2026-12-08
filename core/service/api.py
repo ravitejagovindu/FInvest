@@ -1,0 +1,23 @@
+"""The door for the backend: reads and commands on the accounts file.
+
+Every function takes data_dir (the folder that holds accounts.db) first, opens
+the file with layout 3, closes it before returning, and returns plain data.
+Errors are ServiceError subclasses: NotFound, Refused and Invalid.
+"""
+
+from .commands import create_account, delete_account
+from .reads import (
+    Invalid,
+    NotFound,
+    Refused,
+    ServiceError,
+    closed_trades,
+    daily_values,
+    data_status,
+    get_account,
+    get_strategy,
+    list_accounts,
+    open_positions,
+    strategies,
+    suggestions,
+)
