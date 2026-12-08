@@ -14,7 +14,7 @@ from core.service import api as door
 
 from . import computed, settings as settings_module
 
-SETTINGS = settings_module.load()  # refuses to start if a variable is missing
+SETTINGS = settings_module.load()  # refuses to start on a bad setting
 DATA_DIR = SETTINGS.data_dir
 
 log = logging.getLogger("backend")
@@ -31,7 +31,11 @@ def require_key(x_api_key: Optional[str] = Header(default=None)):
         raise StarletteHTTPException(401, "a valid X-API-Key header is required")
 
 
-app = FastAPI(title="FInvest backend", dependencies=[Depends(require_key)])
+# The key check exists only when auth is on; with auth off there is no key dependency.
+app = FastAPI(
+    title="FInvest backend",
+    dependencies=[Depends(require_key)] if SETTINGS.auth_enabled else [],
+)
 
 
 @app.exception_handler(door.ServiceError)
