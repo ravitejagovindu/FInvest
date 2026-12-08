@@ -7,9 +7,18 @@ Dates are ISO text (YYYY-MM-DD).
 
 import sqlite3
 from collections import namedtuple
+from datetime import datetime, timedelta, timezone
 from functools import lru_cache
 
+# The layout the backtest uses. Layout 3 (the live accounts file) adds the
+# strategies table.
 LAYOUT_VERSION = 2
+LAYOUT_STRATEGIES = 3
+
+# Live accounts cannot be created until live is built.
+LIVE_ENABLED = False
+
+STRATEGY_STATUSES = ("Not started", "Testing", "Approved")
 
 _LAYOUT = (
     """CREATE TABLE IF NOT EXISTS schema_version (
@@ -151,6 +160,20 @@ _LAYOUT = (
     )""",
 )
 
+_STRATEGIES_TABLE = """CREATE TABLE IF NOT EXISTS strategies (
+    strategy_id TEXT NOT NULL PRIMARY KEY,
+    name TEXT NOT NULL,
+    description TEXT NOT NULL,
+    frequency TEXT NOT NULL,
+    backtest_status TEXT NOT NULL DEFAULT 'Not started'
+        CHECK (backtest_status IN ('Not started', 'Testing', 'Approved')),
+    paper_status TEXT NOT NULL DEFAULT 'Not started'
+        CHECK (paper_status IN ('Not started', 'Testing', 'Approved')),
+    approved_version TEXT NOT NULL DEFAULT '',
+    current_version TEXT NOT NULL,
+    updated TEXT NOT NULL
+)"""
+
 _CHANGE_KEYS = (
     "tickets",
     "fills",
@@ -172,37 +195,60 @@ def _record(cursor, row):
     return _record_type(tuple(d[0] for d in cursor.description))._make(row)
 
 
-def open_store(path):
+def open_store(path, layout=LAYOUT_VERSION):
     """Open the accounts database at path (or ':memory:') and return it.
 
     A file is put in write-ahead mode, so other connections can read while a
-    day is being saved. The layout is created if missing.
+    day is being saved. The layout (2, or 3 with the strategies table) is
+    created if missing. The layout number in the file must equal the one asked
+    for, except that a file at 2 opened with layout=3 is upgraded to 3, unless
+    it holds a backtest account (RuntimeError). A lock is waited for up to 30
+    seconds.
     """
-    conn = sqlite3.connect(str(path), isolation_level=None)
+    if layout not in (LAYOUT_VERSION, LAYOUT_STRATEGIES):
+        raise ValueError(f"unknown accounts layout {layout!r}")
+    conn = sqlite3.connect(str(path), isolation_level=None, timeout=30)
     try:
         conn.row_factory = _record
         conn.execute("PRAGMA foreign_keys = ON")
         if str(path) != ":memory:":
             conn.execute("PRAGMA journal_mode = WAL")
-        _in_transaction(conn, _create_layout)
+        _in_transaction(conn, lambda conn: _create_layout(conn, layout))
     except BaseException:
         conn.close()
         raise
     return conn
 
 
-def _create_layout(conn):
+def _create_layout(conn, layout):
+    # A file at 2 must not get the strategies table before the version is known.
+    row = conn.execute(
+        "SELECT name FROM sqlite_master WHERE type = 'table' "
+        "AND name = 'schema_version'"
+    ).fetchone()
+    found = None
+    if row is not None:
+        version = conn.execute("SELECT version FROM schema_version").fetchone()
+        found = None if version is None else version.version
+    if found is not None and found != layout:
+        if not (found == LAYOUT_VERSION and layout == LAYOUT_STRATEGIES):
+            raise RuntimeError(f"accounts layout version {found}, expected {layout}")
+        backtest = conn.execute(
+            "SELECT account_id FROM accounts WHERE mode = 'backtest' LIMIT 1"
+        ).fetchone()
+        if backtest is not None:
+            raise RuntimeError(
+                "cannot upgrade accounts layout 2 to 3: the file holds a "
+                f"backtest account ({backtest.account_id})"
+            )
     for statement in _LAYOUT:
         conn.execute(statement)
-    row = conn.execute("SELECT version FROM schema_version").fetchone()
-    if row is None:
-        conn.execute(
-            "INSERT INTO schema_version (version) VALUES (?)", (LAYOUT_VERSION,)
-        )
-    elif row.version != LAYOUT_VERSION:
-        raise RuntimeError(
-            f"accounts layout version {row.version}, expected {LAYOUT_VERSION}"
-        )
+    if layout == LAYOUT_STRATEGIES:
+        conn.execute(_STRATEGIES_TABLE)
+    if found is None:
+        conn.execute("INSERT INTO schema_version (version) VALUES (?)", (layout,))
+    elif found != layout:
+        conn.execute("UPDATE schema_version SET version = ?", (layout,))
 
 
 def _in_transaction(conn, work):
@@ -353,7 +399,12 @@ def create_account(
     max_sector_pct,
     status="active",
 ):
-    """Add an account. An existing account_id raises sqlite3.IntegrityError."""
+    """Add an account. An existing account_id raises sqlite3.IntegrityError.
+
+    A live account raises ValueError while LIVE_ENABLED is False.
+    """
+    if mode == "live" and not LIVE_ENABLED:
+        raise ValueError("live accounts are not enabled")
     row = {
         "account_id": account_id,
         "name": name,
@@ -386,6 +437,134 @@ def attach_strategy(conn, account_id, strategy_id, added_on, config_hash=None):
     _in_transaction(
         conn, lambda conn: _insert(conn, "account_strategies", set(row), row)
     )
+
+
+def delete_account(conn, account_id):
+    """Remove an account and everything saved for it, in one transaction.
+
+    Its tickets, positions, fills, closed trades, daily rows and strategy
+    links go, then the account. Proposals belong to strategies and stay. An
+    unknown account raises ValueError.
+    """
+
+    def work(conn):
+        found = conn.execute(
+            "SELECT account_id FROM accounts WHERE account_id = ?", (account_id,)
+        ).fetchone()
+        if found is None:
+            raise ValueError(f"no such account {account_id!r}")
+        for table in (
+            "tickets",
+            "positions",
+            "fills",
+            "closed_trades",
+            "daily",
+            "account_strategies",
+        ):
+            conn.execute(f"DELETE FROM {table} WHERE account_id = ?", (account_id,))
+        conn.execute("DELETE FROM accounts WHERE account_id = ?", (account_id,))
+
+    _in_transaction(conn, work)
+
+
+def strategies(conn):
+    """Every strategy row (layout 3), by strategy_id."""
+    return conn.execute("SELECT * FROM strategies ORDER BY strategy_id").fetchall()
+
+
+def strategy(conn, strategy_id):
+    """One strategy row, or None."""
+    return conn.execute(
+        "SELECT * FROM strategies WHERE strategy_id = ?", (strategy_id,)
+    ).fetchone()
+
+
+def _stamp():
+    india = timezone(timedelta(hours=5, minutes=30))
+    return datetime.now(india).isoformat(timespec="seconds")
+
+
+def save_strategy(conn, row):
+    """Insert or update a strategy row.
+
+    row is a dict with strategy_id, name, description, frequency and
+    current_version. A new row starts with both statuses Not started and no
+    approved_version. An update changes only those four fields and leaves the
+    statuses and approved_version alone; a row that would not change is not
+    touched, so updated keeps its time.
+    """
+    fields = ("name", "description", "frequency", "current_version")
+    missing = [name for name in ("strategy_id", *fields) if name not in row]
+    if missing:
+        raise ValueError(f"a strategy row needs {missing}")
+    values = {name: row[name] for name in ("strategy_id", *fields)}
+
+    def work(conn):
+        stored = strategy(conn, values["strategy_id"])
+        if stored is None:
+            _insert(
+                conn,
+                "strategies",
+                _columns(conn, "strategies"),
+                {**values, "updated": _stamp()},
+            )
+        elif any(getattr(stored, name) != values[name] for name in fields):
+            settings = ", ".join(f"{name} = :{name}" for name in fields)
+            conn.execute(
+                f"UPDATE strategies SET {settings}, updated = :updated "
+                "WHERE strategy_id = :strategy_id",
+                {**values, "updated": _stamp()},
+            )
+
+    _in_transaction(conn, work)
+
+
+def set_strategy_status(conn, strategy_id, backtest=None, paper=None):
+    """Set the backtest and/or paper status of a strategy.
+
+    Also sets approved_version to the row's current_version. An unknown
+    strategy, a status other than Not started, Testing or Approved, or no
+    status at all raises ValueError.
+    """
+    given = {
+        column: value
+        for column, value in (("backtest_status", backtest), ("paper_status", paper))
+        if value is not None
+    }
+    if not given:
+        raise ValueError("no status given")
+    for value in given.values():
+        if value not in STRATEGY_STATUSES:
+            raise ValueError(
+                f"status {value!r} is not one of {list(STRATEGY_STATUSES)}"
+            )
+
+    def work(conn):
+        stored = strategy(conn, strategy_id)
+        if stored is None:
+            raise ValueError(f"no such strategy {strategy_id!r}")
+        settings = ", ".join(f"{column} = :{column}" for column in given)
+        conn.execute(
+            f"UPDATE strategies SET {settings}, "
+            "approved_version = current_version, updated = :updated "
+            "WHERE strategy_id = :strategy_id",
+            {**given, "updated": _stamp(), "strategy_id": strategy_id},
+        )
+
+    _in_transaction(conn, work)
+
+
+def refresh_strategy_version(conn, strategy_id, version):
+    """Set a strategy's current_version. Does nothing if there is no row."""
+
+    def work(conn):
+        conn.execute(
+            "UPDATE strategies SET current_version = :version, updated = :updated "
+            "WHERE strategy_id = :strategy_id AND current_version != :version",
+            {"version": version, "updated": _stamp(), "strategy_id": strategy_id},
+        )
+
+    _in_transaction(conn, work)
 
 
 def save_proposals(conn, strategy_id, signal_date, proposals):

@@ -721,7 +721,7 @@ def main(argv=None):
         log(f"cannot start: there is no market database at {market_path}")
         return 2
 
-    with closing(store.open_store(data_dir / "accounts.db")) as accounts:
+    with closing(store.open_store(data_dir / "accounts.db", layout=3)) as accounts:
         busy = store.job_runs(accounts, status="IN_PROGRESS")
         if busy:
             log(f"already a run in progress for day {busy[0].run_date}")
