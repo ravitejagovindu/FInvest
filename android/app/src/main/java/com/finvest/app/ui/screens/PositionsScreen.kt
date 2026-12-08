@@ -46,6 +46,7 @@ import com.finvest.app.ui.components.pill
 import com.finvest.app.ui.components.rise
 import com.finvest.app.ui.theme.FTheme
 import com.finvest.app.ui.theme.FType
+import com.finvest.app.util.DeckLoop
 import com.finvest.app.util.Figures
 import com.finvest.app.util.Format
 
@@ -72,15 +73,13 @@ fun PositionsScreen(data: AppData, vm: AppViewModel, view: Int, onView: (Int) ->
             if (open.isEmpty()) {
                 NoticeCard(FIcons.POSITIONS, "No open positions", "Positions appear here after a buy fills.")
             } else {
-                val i = openIndex.coerceIn(0, open.size - 1)
+                val i = DeckLoop.wrap(openIndex, open.size)
                 Box(Modifier.rise(140)) {
-                    DeckHeader("${i + 1} of ${open.size}", "Open positions", openCards, i, open.size,
-                        { openIndex = i - 1 }, { openIndex = i + 1 }, { openCards = !openCards })
+                    DeckHeader(DeckLoop.counter(i, open.size), "Open positions", openCards) { openCards = !openCards }
                 }
                 if (openCards) {
-                    Column(Modifier.rise(180)) {
-                        TicketDeck(open, i, { openIndex = it }, 262.dp, onOpen = { onOpen(it.positionId) }) { OpenCard(it) }
-                        Text("Swipe the card or use the arrows · tap for details", style = FType.label, color = c.muted, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
+                    Box(Modifier.rise(180)) {
+                        TicketDeck(open, i, { openIndex = it }, 262.dp, onOpen = { onOpen(it.positionId) }, hint = HINT_OPEN) { OpenCard(it) }
                     }
                 } else {
                     open.forEachIndexed { j, p -> OpenRow(p, Modifier.rise(60 + j * 45)) { onOpen(p.positionId) } }
@@ -103,16 +102,15 @@ fun PositionsScreen(data: AppData, vm: AppViewModel, view: Int, onView: (Int) ->
                         else -> true
                     }
                 }
-                val i = if (shown.isEmpty()) 0 else closedIndex.coerceIn(0, shown.size - 1)
+                val i = DeckLoop.wrap(closedIndex, shown.size)
                 Box(Modifier.rise(140)) {
-                    DeckHeader("${if (shown.isEmpty()) 0 else i + 1} of ${shown.size}", "Closed trades", closedCards, i, shown.size,
-                        { closedIndex = i - 1 }, { closedIndex = i + 1 }, { closedCards = !closedCards })
+                    DeckHeader(DeckLoop.counter(i, shown.size), "Closed trades", closedCards) { closedCards = !closedCards }
                 }
                 if (shown.isEmpty()) {
                     Text("No trades match this filter.", style = FType.label.copy(fontWeight = FontWeight.Medium), color = c.muted, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth().padding(20.dp))
                 } else if (closedCards) {
                     Box(Modifier.rise(180)) {
-                        TicketDeck(shown, i, { closedIndex = it }, 248.dp, onOpen = null) { ClosedCard(it) }
+                        TicketDeck(shown, i, { closedIndex = it }, 248.dp, onOpen = null, hint = HINT_CLOSED) { ClosedCard(it) }
                     }
                 } else {
                     shown.forEachIndexed { j, t -> ClosedRow(t, Modifier.rise(60 + j * 45)) }
@@ -122,7 +120,11 @@ fun PositionsScreen(data: AppData, vm: AppViewModel, view: Int, onView: (Int) ->
     }
 }
 
-private fun nearStop(p: Position) = (p.distanceToStopPct ?: 100.0) < 6.0
+/** The hint below the deck buttons; closed trades have no page to open. */
+const val HINT_OPEN = "Swipe the card or use the arrows · tap for details"
+private const val HINT_CLOSED = "Swipe the card or use the arrows"
+
+private fun nearStop(p: Position)= (p.distanceToStopPct ?: 100.0) < 6.0
 
 @Composable
 private fun OpenCard(p: Position) {
