@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -22,7 +23,12 @@ import androidx.compose.ui.unit.dp
 import com.finvest.app.data.AppData
 import com.finvest.app.net.Suggestion
 import com.finvest.app.ui.AppViewModel
+import com.finvest.app.ui.components.DeckHeader
 import com.finvest.app.ui.components.DetailLine
+import com.finvest.app.ui.components.StubFact
+import com.finvest.app.ui.components.TicketCardShell
+import com.finvest.app.ui.components.TicketDeck
+import com.finvest.app.util.DeckLoop
 import com.finvest.app.ui.components.FIcon
 import com.finvest.app.ui.components.FIcons
 import com.finvest.app.ui.components.FSheet
@@ -63,13 +69,15 @@ fun SuggestionsScreen(data: AppData, vm: AppViewModel) {
     val c = FTheme.colors
     var filter by rememberSaveable { mutableStateOf<String?>(null) }
     var open by rememberSaveable { mutableStateOf<String?>(null) }
+    var cards by rememberSaveable { mutableStateOf(true) }
+    var index by rememberSaveable(data.currentId, filter) { mutableIntStateOf(0) }
     val all = data.suggestions
     val counts = all.groupingBy(Figures::state).eachCount()
     val pending = counts[TicketState.PENDING] ?: 0
     val strategyNames = (data.account?.strategyIds ?: emptyList()).map(data::strategyName)
 
     TabBody(refreshing = data.loading, onRefresh = vm::refresh) {
-        ScreenHeader(strategyNames.joinToString(" · ").ifEmpty { "No strategy" }, "Suggestions")
+        ScreenHeader(strategyNames.joinToString(" Â· ").ifEmpty { "No strategy" }, "Suggestions")
         data.failure?.let { FailureCard(it.message, it.network, vm::refresh) }
         if (pending > 0) {
             Row(
@@ -92,16 +100,26 @@ fun SuggestionsScreen(data: AppData, vm: AppViewModel) {
             onSelect = { filter = shown[it]?.name },
             modifier = Modifier.rise(60),
         )
-        val visible = all.filter { active == null || Figures.state(it) == active }
+        val visible = Figures.shownSuggestions(all, active)
         if (visible.isEmpty()) {
             NoticeCard(FIcons.SUGGESTIONS, "No suggestions yet", "${strategyNames.firstOrNull() ?: "The strategy"} looks for trades on its own rhythm.")
+        } else {
+            val i = DeckLoop.wrap(index, visible.size)
+            Box(Modifier.rise(100)) {
+                DeckHeader(DeckLoop.counter(i, visible.size), if (active == null) "All suggestions" else "${active.word} suggestions", cards) { cards = !cards }
+            }
+            if (cards) {
+                Box(Modifier.rise(140)) {
+                    TicketDeck(visible, i, { index = it }, 262.dp, onOpen = { open = it.ticketId }, hint = HINT_OPEN) { SuggestionCard(it) }
+                }
+            }
         }
-        // grouped by signal date; the API already orders newest first, then rank
-        visible.groupBy { it.signalDate }.forEach { (date, items) ->
+        // List view: grouped by signal date; the API already orders newest first, then rank
+        if (!cards) visible.groupBy { it.signalDate }.forEach { (date, items) ->
             val group = all.filter { it.signalDate == date }
-            val names = group.map { data.strategyName(it.strategyId) }.distinct().joinToString(" · ")
+            val names = group.map { data.strategyName(it.strategyId) }.distinct().joinToString(" Â· ")
             val fill = group.firstNotNullOfOrNull { it.fillDate }
-            val sub = if (fill != null) "$names · filled ${Format.shortDate(fill)}" else "$names · waiting for the next open"
+            val sub = if (fill != null) "$names Â· filled ${Format.shortDate(fill)}" else "$names Â· waiting for the next open"
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Row(Modifier.fillMaxWidth().padding(start = 4.dp, end = 4.dp, top = 2.dp).rise(), verticalAlignment = Alignment.Bottom) {
                     Text(Format.shortDate(date), style = FType.symbol.copy(fontSize = FType.symbol.fontSize * 1.03f), color = c.text, modifier = Modifier.padding(end = 10.dp))
@@ -116,29 +134,78 @@ fun SuggestionsScreen(data: AppData, vm: AppViewModel) {
     if (selected != null) SuggestionSheet(selected, data, onDismiss = { open = null })
 }
 
-@Composable
-private fun SuggestionRow(t: Suggestion, modifier: Modifier, onClick: () -> Unit) {
-    val c = FTheme.colors
-    val state = Figures.state(t)
-    val col = stateColor(c, state)
+/** The shares line, the same on rows and cards. */
+private fun sharesLine(t: Suggestion): String {
     val planned = t.sharesPlanned ?: 0
     val bought = t.sharesBought ?: 0
-    val line = when (state) {
+    return when (Figures.state(t)) {
         TicketState.BLOCKED -> t.reason ?: "Not bought"
         TicketState.CANCELLED -> t.reason ?: "Not bought"
         TicketState.REDUCED -> "$bought of $planned shares bought"
         TicketState.FILLED -> "${Format.shares(bought)} at ${t.fillPrice?.let(Format::price) ?: Format.DASH}"
         TicketState.PENDING -> "${Format.shares(planned)} at the open"
     }
-    val notBought = state == TicketState.BLOCKED || state == TicketState.CANCELLED
+}
+
+private fun notBought(t: Suggestion) = Figures.state(t).let { it == TicketState.BLOCKED || it == TicketState.CANCELLED }
+
+private fun amountText(t: Suggestion): String =
+    if (notBought(t)) Format.DASH else Figures.ticketAmount(t)?.let(Format::inr) ?: Format.DASH
+
+private fun amountCaption(t: Suggestion): String = when (Figures.state(t)) {
+    TicketState.BLOCKED, TicketState.CANCELLED -> "nothing bought"
+    TicketState.PENDING -> "to invest"
+    else -> "invested"
+}
+
+/** One suggestion as a ticket card: the story above the cut, signal price, stop and risk in the stub. */
+@Composable
+private fun SuggestionCard(t: Suggestion) {
+    val c = FTheme.colors
+    val state = Figures.state(t)
+    val col = stateColor(c, state)
+    TicketCardShell(
+        262.dp,
+        story = {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Monogram(Format.mono(t.symbol), 46.dp)
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(t.symbol, style = FType.symbol.copy(fontSize = FType.sectionTitle.fontSize), color = c.text, maxLines = 1)
+                        SideTag("BUY", c.gain)
+                    }
+                    StatusChip(state.word, col)
+                }
+            }
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom) {
+                Column(Modifier.weight(1f)) {
+                    Text(amountText(t), style = FType.cardNumber, color = if (notBought(t)) c.muted else c.text, maxLines = 1)
+                    Text(amountCaption(t), style = FType.label, color = c.muted)
+                }
+            }
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Box(Modifier.weight(1f)) { DetailLine(sharesLine(t)) }
+                DetailLine("Signal ${Format.shortDate(t.signalDate)}")
+            }
+        },
+        stub = {
+            StubFact("Signal price", t.referencePrice?.let(Format::price) ?: Format.DASH)
+            StubFact("Stop price", t.stop?.let(Format::price) ?: Format.DASH)
+            StubFact("Risk", Figures.ticketRisk(t)?.let(Format::inr) ?: Format.DASH, end = true)
+        },
+    )
+}
+
+@Composable
+private fun SuggestionRow(t: Suggestion, modifier: Modifier, onClick: () -> Unit) {
+    val c = FTheme.colors
+    val state = Figures.state(t)
+    val col = stateColor(c, state)
+    val line = sharesLine(t)
     TicketRow(
         barColor = col,
-        stubFigure = if (notBought) Format.DASH else Figures.ticketAmount(t)?.let(Format::inr) ?: Format.DASH,
-        stubCaption = when (state) {
-            TicketState.BLOCKED, TicketState.CANCELLED -> "nothing bought"
-            TicketState.PENDING -> "to invest"
-            else -> "invested"
-        },
+        stubFigure = amountText(t),
+        stubCaption = amountCaption(t),
         onClick = onClick,
         modifier = modifier,
         stubMinWidth = 92.dp,
@@ -170,7 +237,7 @@ private fun SuggestionSheet(t: Suggestion, data: AppData, onDismiss: () -> Unit)
             Monogram(Format.mono(t.symbol), 52.dp)
             Column(Modifier.weight(1f)) {
                 Text(t.symbol, style = FType.symbol.copy(fontSize = FType.symbol.fontSize * 1.38f), color = c.text)
-                Text(listOfNotNull(t.sector, strategy).joinToString(" · "), style = FType.label.copy(fontWeight = FontWeight.Medium), color = c.muted)
+                Text(listOfNotNull(t.sector, strategy).joinToString(" Â· "), style = FType.label.copy(fontWeight = FontWeight.Medium), color = c.muted)
             }
             SideTag("BUY", c.gain, large = true)
         }
@@ -188,7 +255,7 @@ private fun SuggestionSheet(t: Suggestion, data: AppData, onDismiss: () -> Unit)
             val risk = Figures.ticketRisk(t)
             val riskText = when {
                 risk == null -> Format.DASH
-                value != null && value > 0 -> "${Format.inr(risk)} · ${Format.plainPct(risk / value * 100)}"
+                value != null && value > 0 -> "${Format.inr(risk)} Â· ${Format.plainPct(risk / value * 100)}"
                 else -> Format.inr(risk)
             }
             add(Triple("Risk", riskText, c.text))

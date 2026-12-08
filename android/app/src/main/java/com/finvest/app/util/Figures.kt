@@ -145,6 +145,10 @@ object Figures {
         else -> if (s.reduced) TicketState.REDUCED else TicketState.FILLED
     }
 
+    /** The tickets a filter chip shows, in the API's order; a null filter is All. The deck counts these. */
+    fun shownSuggestions(all: List<Suggestion>, filter: TicketState?): List<Suggestion> =
+        if (filter == null) all else all.filter { state(it) == filter }
+
     /** Shares that count for the amount: bought when filled, otherwise planned. */
     fun ticketShares(s: Suggestion): Int = s.sharesBought ?: s.sharesPlanned ?: 0
 
