@@ -1,0 +1,219 @@
+package com.finvest.app.net
+
+import kotlinx.serialization.SerialName
+import kotlinx.serialization.Serializable
+
+// The backend's JSON, field for field (phase 9b design, section 4 and 5).
+// A field the backend can leave null is nullable here.
+
+@Serializable
+data class LatestDaily(
+    @SerialName("date") val date: String,
+    @SerialName("equity") val equity: Double,
+    @SerialName("cash") val cash: Double,
+    @SerialName("holdings_value") val holdingsValue: Double,
+)
+
+/** GET /accounts (each item), GET /accounts/{id}, POST /accounts. `strategies` only on the single account. */
+@Serializable
+data class Account(
+    @SerialName("account_id") val accountId: String,
+    @SerialName("name") val name: String,
+    @SerialName("mode") val mode: String,
+    @SerialName("status") val status: String,
+    @SerialName("start_date") val startDate: String,
+    @SerialName("start_capital") val startCapital: Double,
+    @SerialName("risk_per_trade_pct") val riskPerTradePct: Double,
+    @SerialName("max_positions") val maxPositions: Int,
+    @SerialName("max_total_risk_pct") val maxTotalRiskPct: Double,
+    @SerialName("max_sector_pct") val maxSectorPct: Double,
+    @SerialName("strategy_ids") val strategyIds: List<String>,
+    @SerialName("open_position_count") val openPositionCount: Int,
+    @SerialName("closed_trade_count") val closedTradeCount: Int,
+    @SerialName("latest_daily") val latestDaily: LatestDaily?,
+    @SerialName("strategies") val strategies: List<StrategyDetail>? = null,
+    @SerialName("value") val value: Double?,
+    @SerialName("cash") val cash: Double?,
+    @SerialName("invested") val invested: Double?,
+    @SerialName("holdings_count") val holdingsCount: Int,
+    @SerialName("day_pct") val dayPct: Double?,
+    @SerialName("gain_amount") val gainAmount: Double?,
+    @SerialName("gain_pct") val gainPct: Double?,
+    @SerialName("risk_used_pct") val riskUsedPct: Double?,
+)
+
+/** GET /accounts/{id}/values (each item). */
+@Serializable
+data class DailyValue(
+    @SerialName("date") val date: String,
+    @SerialName("equity") val equity: Double,
+    @SerialName("cash") val cash: Double,
+    @SerialName("holdings_value") val holdingsValue: Double,
+    @SerialName("open_positions") val openPositions: Int,
+)
+
+/** GET /accounts/{id}/positions (each item). */
+@Serializable
+data class Position(
+    @SerialName("position_id") val positionId: String,
+    @SerialName("account_id") val accountId: String,
+    @SerialName("strategy_id") val strategyId: String,
+    @SerialName("symbol") val symbol: String,
+    @SerialName("sector") val sector: String?,
+    @SerialName("entry_date") val entryDate: String,
+    @SerialName("entry_price") val entryPrice: Double,
+    @SerialName("shares_initial") val sharesInitial: Int,
+    @SerialName("shares_remaining") val sharesRemaining: Int,
+    @SerialName("initial_stop") val initialStop: Double,
+    @SerialName("live_stop") val liveStop: Double,
+    @SerialName("trailing_reference") val trailingReference: Double?,
+    @SerialName("last_close") val lastClose: Double?,
+    @SerialName("days_held") val daysHeld: Int,
+    @SerialName("risk_amount") val riskAmount: Double?,
+    @SerialName("costs_paid") val costsPaid: Double,
+    @SerialName("gross_pnl") val grossPnl: Double,
+    @SerialName("exit_rule") val exitRule: String?,
+    @SerialName("exit_state") val exitState: String?,
+    @SerialName("flags") val flags: String?,
+    @SerialName("invested") val invested: Double?,
+    @SerialName("current_value") val currentValue: Double?,
+    @SerialName("pnl_amount") val pnlAmount: Double?,
+    @SerialName("pnl_pct") val pnlPct: Double?,
+    @SerialName("first_stop") val firstStop: Double,
+    @SerialName("current_stop") val currentStop: Double,
+    @SerialName("stop_increment") val stopIncrement: Double?,
+    @SerialName("distance_to_stop_pct") val distanceToStopPct: Double?,
+)
+
+/** GET /accounts/{id}/trades (each item). */
+@Serializable
+data class ClosedTrade(
+    @SerialName("trade_id") val tradeId: String?,
+    @SerialName("account_id") val accountId: String,
+    @SerialName("strategy_id") val strategyId: String,
+    @SerialName("symbol") val symbol: String,
+    @SerialName("sector") val sector: String?,
+    @SerialName("entry_date") val entryDate: String,
+    @SerialName("exit_date") val exitDate: String,
+    @SerialName("entry_price") val entryPrice: Double,
+    @SerialName("exit_price") val exitPrice: Double,
+    @SerialName("shares") val shares: Int,
+    @SerialName("initial_stop") val initialStop: Double?,
+    @SerialName("risk_amount") val riskAmount: Double?,
+    @SerialName("gross_pnl") val grossPnl: Double,
+    @SerialName("costs") val costs: Double,
+    @SerialName("net_pnl") val netPnl: Double,
+    @SerialName("r_multiple") val rMultiple: Double?,
+    @SerialName("exit_reason") val exitReason: String?,
+    @SerialName("flags") val flags: String?,
+    @SerialName("return_pct") val returnPct: Double?,
+)
+
+/** GET /accounts/{id}/suggestions (each item): a ticket with its fill. */
+@Serializable
+data class Suggestion(
+    @SerialName("ticket_id") val ticketId: String,
+    @SerialName("account_id") val accountId: String,
+    @SerialName("strategy_id") val strategyId: String,
+    @SerialName("signal_date") val signalDate: String,
+    @SerialName("symbol") val symbol: String,
+    @SerialName("sector") val sector: String?,
+    @SerialName("rank") val rank: Int?,
+    @SerialName("shares_planned") val sharesPlanned: Int?,
+    @SerialName("reference_price") val referencePrice: Double?,
+    @SerialName("stop") val stop: Double?,
+    @SerialName("risk_amount") val riskAmount: Double?,
+    @SerialName("status") val status: String,
+    @SerialName("reason") val reason: String?,
+    @SerialName("stage") val stage: String?,
+    @SerialName("fill_date") val fillDate: String?,
+    @SerialName("fill_price") val fillPrice: Double?,
+    @SerialName("shares_bought") val sharesBought: Int?,
+    @SerialName("fill_costs") val fillCosts: Double?,
+    @SerialName("reduced_reason") val reducedReason: String?,
+    @SerialName("reduced") val reduced: Boolean,
+)
+
+/** GET /strategies (each item): accounts_using is a count. */
+@Serializable
+data class StrategySummary(
+    @SerialName("strategy_id") val strategyId: String,
+    @SerialName("name") val name: String,
+    @SerialName("description") val description: String,
+    @SerialName("frequency") val frequency: String,
+    @SerialName("backtest_status") val backtestStatus: String,
+    @SerialName("paper_status") val paperStatus: String,
+    @SerialName("approved_version") val approvedVersion: String,
+    @SerialName("current_version") val currentVersion: String,
+    @SerialName("updated") val updated: String,
+    @SerialName("settings_changed") val settingsChanged: Boolean,
+    @SerialName("accounts_using") val accountsUsing: Int,
+)
+
+@Serializable
+data class StrategyUser(
+    @SerialName("account_id") val accountId: String,
+    @SerialName("name") val name: String,
+    @SerialName("mode") val mode: String,
+    @SerialName("start_date") val startDate: String,
+)
+
+/**
+ * GET /strategies/{id}, and each item of an account's `strategies`.
+ * On an account, a strategy with no stored row comes back with nulls, so the texts are nullable.
+ */
+@Serializable
+data class StrategyDetail(
+    @SerialName("strategy_id") val strategyId: String,
+    @SerialName("name") val name: String?,
+    @SerialName("description") val description: String?,
+    @SerialName("frequency") val frequency: String?,
+    @SerialName("backtest_status") val backtestStatus: String?,
+    @SerialName("paper_status") val paperStatus: String?,
+    @SerialName("approved_version") val approvedVersion: String?,
+    @SerialName("current_version") val currentVersion: String?,
+    @SerialName("updated") val updated: String?,
+    @SerialName("settings_changed") val settingsChanged: Boolean,
+    @SerialName("accounts_using") val accountsUsing: List<StrategyUser>,
+)
+
+@Serializable
+data class LastSuccess(
+    @SerialName("run_date") val runDate: String,
+    @SerialName("finished") val finished: String?,
+)
+
+@Serializable
+data class LatestRun(
+    @SerialName("run_date") val runDate: String,
+    @SerialName("status") val status: String,
+    @SerialName("outcome") val outcome: String?,
+)
+
+/** GET /status. */
+@Serializable
+data class DataStatus(
+    @SerialName("last_success") val lastSuccess: LastSuccess?,
+    @SerialName("latest") val latest: LatestRun?,
+)
+
+/** POST /accounts body. */
+@Serializable
+data class NewAccountRequest(
+    @SerialName("name") val name: String,
+    @SerialName("mode") val mode: String,
+    @SerialName("start_capital") val startCapital: Double,
+    @SerialName("risk_per_trade_pct") val riskPerTradePct: Double,
+    @SerialName("max_positions") val maxPositions: Int,
+    @SerialName("max_total_risk_pct") val maxTotalRiskPct: Double,
+    @SerialName("max_sector_pct") val maxSectorPct: Double,
+    @SerialName("strategy_id") val strategyId: String,
+    @SerialName("start_date") val startDate: String? = null,
+)
+
+/** Every error the backend sends: {"code", "message"}. */
+@Serializable
+data class ApiErrorBody(
+    @SerialName("code") val code: String,
+    @SerialName("message") val message: String,
+)
