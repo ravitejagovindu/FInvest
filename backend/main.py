@@ -1,4 +1,4 @@
-"""The backend for the Android app: 15 APIs, all data through core.service.api.
+"""The backend for the Android app: 16 APIs, all data through core.service.api.
 
 POST /jobs/run and POST /accounts/{id}/catch-up also start one script,
 scripts.run_pass, in the background.
@@ -98,6 +98,16 @@ def get_account(account_id: str):
 @app.get("/accounts/{account_id}/values")
 def daily_values(account_id: str, since: Optional[str] = None):
     return door.daily_values(DATA_DIR, account_id, since)
+
+
+@app.get("/accounts/{account_id}/performance")
+def performance(account_id: str):
+    acct = door.get_account(DATA_DIR, account_id)
+    daily = door.daily_values(DATA_DIR, account_id)
+    nifty = []
+    if daily:
+        nifty = door.benchmark(DATA_DIR, daily[0]["date"], daily[-1]["date"])
+    return computed.performance(acct, daily, nifty)
 
 
 @app.get("/accounts/{account_id}/positions")

@@ -64,6 +64,56 @@ def suggestion(ticket):
     return result
 
 
+def performance(acct, daily, nifty):
+    """The account against Nifty, and its drawdown.
+
+    acct as the door returns it, its daily rows (oldest first), and the Nifty
+    closes from its first daily date to its last ([{"date", "close"}]).
+    """
+    start = acct["start_capital"]
+    result = {
+        "start_capital": start,
+        "value": None,
+        "return_pct": None,
+        "nifty_return_pct": None,
+        "curve": [],
+        "drawdown_now_pct": None,
+        "drawdown_worst_pct": None,
+    }
+    if not daily:
+        return result
+    closes = {row["date"]: row["close"] for row in nifty}
+    base = closes.get(daily[0]["date"])
+    last = closes.get(daily[-1]["date"])
+    value = daily[-1]["equity"]
+    result["value"] = _money(value)
+    result["return_pct"] = _pct(value - start, start)
+    if base is not None and last is not None:
+        result["nifty_return_pct"] = _pct(last - base, base)
+
+    peak = start  # the start capital is the first peak
+    worst = 0.0
+    fall = 0.0
+    for row in daily:
+        equity = row["equity"]
+        close = closes.get(row["date"])
+        result["curve"].append(
+            {
+                "date": row["date"],
+                "account": _money(equity),
+                "nifty": None
+                if close is None or not base
+                else _money(close / base * start),
+            }
+        )
+        peak = max(peak, equity)
+        fall = 0.0 if peak <= 0 else (peak - equity) / peak * 100
+        worst = max(worst, fall)
+    result["drawdown_now_pct"] = round(fall, 2)
+    result["drawdown_worst_pct"] = round(worst, 2)
+    return result
+
+
 def trade(row):
     result = dict(row)
     entry, exit_ = row.get("entry_price"), row.get("exit_price")

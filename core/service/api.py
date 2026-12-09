@@ -1,5 +1,6 @@
 """The door for the backend: reads and commands on the accounts file, and the
-daily job (the pass lock, and the market file's seal, read only).
+daily job (the pass lock, and the market file's seal, read only). From the
+market file it also reads, read only, the Nifty index closes and the holidays.
 
 Every function takes data_dir (the folder that holds accounts.db) first, opens
 the file with layout 3, closes it before returning, and returns plain data.
@@ -13,6 +14,7 @@ from .reads import (
     NotFound,
     Refused,
     ServiceError,
+    benchmark,
     closed_trades,
     daily_values,
     data_status,
