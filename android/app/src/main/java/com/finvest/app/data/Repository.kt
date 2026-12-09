@@ -6,8 +6,11 @@ import com.finvest.app.net.ClosedTrade
 import com.finvest.app.net.DailyValue
 import com.finvest.app.net.DataStatus
 import com.finvest.app.net.FinvestApi
+import com.finvest.app.net.JobRun
+import com.finvest.app.net.Jobs
 import com.finvest.app.net.NewAccountRequest
 import com.finvest.app.net.Position
+import com.finvest.app.net.Started
 import com.finvest.app.net.StrategyDetail
 import com.finvest.app.net.StrategySummary
 import com.finvest.app.net.Suggestion
@@ -151,6 +154,18 @@ class Repository(private val saveCurrent: suspend (String?) -> Unit) {
         }
         return result
     }
+
+    /** GET /jobs: the daily job, its recent runs and each account's progress. */
+    suspend fun jobs(): Result<Jobs> = call { it.jobs() }
+
+    /** POST /jobs/run: starts a pass on the server. */
+    suspend fun runPass(): Result<Started> = call { it.runPass() }
+
+    /** POST /jobs/clear-stuck: the rows it changed. */
+    suspend fun clearStuck(): Result<List<JobRun>> = call { it.clearStuck() }
+
+    /** POST /accounts/{id}/catch-up: starts a catch-up pass for one account. */
+    suspend fun catchUp(accountId: String): Result<Started> = call { it.catchUp(accountId) }
 
     private suspend fun <T> call(block: suspend (FinvestApi) -> T): Result<T> {
         val api = api ?: return Result.failure(IllegalStateException("No server address is set"))

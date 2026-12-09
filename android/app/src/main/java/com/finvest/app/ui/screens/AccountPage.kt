@@ -46,6 +46,7 @@ import com.finvest.app.ui.components.PageFrame
 import com.finvest.app.ui.components.PrimaryButton
 import com.finvest.app.ui.components.SecondaryButton
 import com.finvest.app.ui.components.StatusBanner
+import com.finvest.app.ui.components.StatusChip
 import com.finvest.app.ui.components.goldPill
 import com.finvest.app.ui.components.pill
 import com.finvest.app.ui.components.pressable
@@ -65,6 +66,7 @@ fun AccountPage(vm: AppViewModel, accountId: String, onBack: () -> Unit, onViewe
     var failure by remember { mutableStateOf<ApiClient.Failure?>(null) }
     var attempt by remember { mutableIntStateOf(0) }
     var deleting by remember { mutableStateOf(false) }
+    val jobsHolder = rememberJobs(vm, accountId to data.accounts)
 
     LaunchedEffect(accountId, attempt, data.accounts) {
         vm.accountPage(accountId)
@@ -158,6 +160,33 @@ fun AccountPage(vm: AppViewModel, accountId: String, onBack: () -> Unit, onViewe
                 }
             }
         }
+
+        // the daily job for this account: its last failure, and Catch up when it is behind
+        jobsHolder.jobs?.accounts?.firstOrNull { it.accountId == account.accountId }?.let { a ->
+            if (a.behind || a.lastFailure != null) {
+                FCard(Modifier.fillMaxWidth()) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Column(Modifier.weight(1f)) {
+                            Text("Daily job", style = FType.label.copy(fontWeight = FontWeight.Medium), color = c.muted)
+                            Text(
+                                "Processed through ${processedText(a)}",
+                                style = FType.value.copy(fontSize = FType.body.fontSize), color = if (a.behind) c.warn else c.text,
+                            )
+                        }
+                        if (a.behind) StatusChip("Behind", c.warn)
+                    }
+                    AccountJobExtras(a, jobsHolder.running, jobsHolder.busy) { jobsHolder.start { vm.catchUp(a.accountId) } }
+                    if (jobsHolder.watching) {
+                        Text(
+                            "Refreshing every few seconds until the pass ends.",
+                            style = FType.label.copy(fontWeight = FontWeight.Medium), color = c.muted,
+                            modifier = Modifier.padding(top = 10.dp),
+                        )
+                    }
+                }
+            }
+        }
+        jobsHolder.actionError?.let { StatusBanner("Not started.", it, c.loss, Modifier.fillMaxWidth()) }
 
         // last data update
         val status = data.status

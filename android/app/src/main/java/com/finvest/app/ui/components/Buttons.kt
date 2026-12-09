@@ -82,13 +82,14 @@ fun PrimaryButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifi
 
 /** Secondary: card ground with a hairline, 52px. */
 @Composable
-fun SecondaryButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier) {
+fun SecondaryButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true) {
     val c = FTheme.colors
     Box(
         modifier
             .fillMaxWidth()
             .height(52.dp)
-            .pressable(onClick)
+            .alpha(if (enabled) 1f else 0.45f)
+            .pressable(if (enabled) onClick else null)
             .clip(FShapes.pill)
             .background(c.card)
             .border(1.dp, c.line, FShapes.pill),

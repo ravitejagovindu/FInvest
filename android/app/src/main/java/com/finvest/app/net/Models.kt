@@ -211,8 +211,53 @@ data class NewAccountRequest(
     @SerialName("start_date") val startDate: String? = null,
 )
 
-/** Every error the backend sends: {"code", "message"}. */
+/** One job_runs row in GET /jobs and in POST /jobs/clear-stuck. */
 @Serializable
+data class JobRun(
+    @SerialName("run_date") val runDate: String,
+    @SerialName("started") val started: String?,
+    @SerialName("finished") val finished: String?,
+    @SerialName("retries") val retries: Int,
+    @SerialName("status") val status: String,
+    @SerialName("outcome") val outcome: String?,
+    @SerialName("message") val message: String?,
+)
+
+/** The runner's last failure for one account. */
+@Serializable
+data class LastFailure(
+    @SerialName("session") val session: String?,
+    @SerialName("reason") val reason: String?,
+    @SerialName("at") val at: String?,
+)
+
+/** One account in GET /jobs. */
+@Serializable
+data class JobAccount(
+    @SerialName("account_id") val accountId: String,
+    @SerialName("name") val name: String,
+    @SerialName("processed_through") val processedThrough: String?,
+    @SerialName("behind") val behind: Boolean,
+    @SerialName("last_failure") val lastFailure: LastFailure? = null,
+)
+
+/** GET /jobs. */
+@Serializable
+data class Jobs(
+    @SerialName("running") val running: Boolean,
+    @SerialName("stuck") val stuck: Boolean,
+    @SerialName("loaded_through") val loadedThrough: String?,
+    @SerialName("runs") val runs: List<JobRun>,
+    @SerialName("accounts") val accounts: List<JobAccount>,
+)
+
+/** POST /jobs/run and POST /accounts/{id}/catch-up: 202 {"started": true}. */
+@Serializable
+data class Started(
+    @SerialName("started") val started: Boolean,
+)
+
+/** Every error the backend sends: {"code", "message"}. */@Serializable
 data class ApiErrorBody(
     @SerialName("code") val code: String,
     @SerialName("message") val message: String,

@@ -7,7 +7,7 @@ import retrofit2.http.POST
 import retrofit2.http.Path
 import retrofit2.http.Query
 
-/** The backend's 11 APIs (phase 9b design, section 4). */
+/** The backend's APIs: the 11 of phase 9b, and the daily job and catch-up of phase 9d. */
 interface FinvestApi {
     @GET("accounts")
     suspend fun accounts(): List<Account>
@@ -42,4 +42,17 @@ interface FinvestApi {
     /** Returns the deleted account's id as a JSON string. */
     @DELETE("accounts/{id}")
     suspend fun deleteAccount(@Path("id") accountId: String): String
+
+    @GET("jobs")
+    suspend fun jobs(): Jobs
+
+    @POST("jobs/run")
+    suspend fun runPass(): Started
+
+    /** The rows it changed, with their new status. */
+    @POST("jobs/clear-stuck")
+    suspend fun clearStuck(): List<JobRun>
+
+    @POST("accounts/{id}/catch-up")
+    suspend fun catchUp(@Path("id") accountId: String): Started
 }

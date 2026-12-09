@@ -7,7 +7,7 @@ Errors are ServiceError subclasses: NotFound, Refused and Invalid.
 """
 
 from .commands import create_account, delete_account
-from .jobs import clear_stuck_run, jobs, run_pass_allowed
+from .jobs import catch_up_allowed, clear_stuck_run, jobs, run_pass_allowed
 from .reads import (
     Invalid,
     NotFound,

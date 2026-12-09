@@ -1,6 +1,7 @@
-"""The door's daily-job functions: the recent runs, clearing a stuck run, and
-whether a pass may start."""
+"""The door's daily-job functions: the recent runs, clearing a stuck run, whether
+a pass may start, and whether one account may be caught up."""
 
+import json
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -8,12 +9,13 @@ from core.data.accounts import api as accounts_api
 from core.data.accounts import store
 from core.data.market import reader as market
 
-from .reads import Invalid, Refused, connect
+from .reads import Invalid, NotFound, Refused, connect
 
 _INDIA = timezone(timedelta(hours=5, minutes=30))
 _RUN_FIELDS = ("run_date", "started", "finished", "retries", "status", "outcome", "message")
 _SEALED_MESSAGE = "closed by owner: the run did not finish, the prices were loaded"
 _CLEARED_MESSAGE = "cleared by owner: the run did not finish"
+_FAILURES_FILE = "account_failures.json"  # written by the runner only
 
 
 def _now_text():
@@ -32,6 +34,44 @@ def _refuse_running():
     raise Refused("pass_running", "a pass is running")
 
 
+def _last_failures(data_dir):
+    """The runner's last-failure record by account id. A missing or unreadable
+    file, or an entry that is not well formed, counts as no failure."""
+    try:
+        with open(Path(data_dir) / _FAILURES_FILE, encoding="utf-8") as handle:
+            entries = json.load(handle)
+    except (OSError, ValueError):
+        return {}
+    if not isinstance(entries, list):
+        return {}
+    found = {}
+    for entry in entries:
+        if not isinstance(entry, dict) or not isinstance(entry.get("account_id"), str):
+            continue
+        found[entry["account_id"]] = {
+            "session": _text(entry.get("session")),
+            "reason": _text(entry.get("reason")),
+            "at": _text(entry.get("at")),
+        }
+    return found
+
+
+def _text(value):
+    return None if value is None else str(value)
+
+
+def _success_dates(conn):
+    return [row.run_date for row in store.job_runs(conn, status="SUCCESS")]
+
+
+def _progress(conn, account, success_dates):
+    """(processed_through, behind) of an account, as jobs reports them."""
+    latest = store.latest_daily(conn, account.account_id)
+    processed = None if latest is None else latest.date
+    due = max((d for d in success_dates if d >= account.start_date), default=None)
+    return processed, due is not None and (processed is None or processed < due)
+
+
 def jobs(data_dir, limit=10):
     """The daily job: running, stuck, loaded_through, the newest runs, the accounts."""
     if not isinstance(limit, int) or isinstance(limit, bool) or limit < 1:
@@ -41,19 +81,19 @@ def jobs(data_dir, limit=10):
         rows = store.job_runs(conn)
         in_progress = any(row.status == "IN_PROGRESS" for row in rows)
         success_dates = [row.run_date for row in rows if row.status == "SUCCESS"]
+        failures = _last_failures(data_dir)
         accounts = []
         for row in store.accounts(conn):
             if row.mode == "backtest":
                 continue
-            latest = store.latest_daily(conn, row.account_id)
-            processed = None if latest is None else latest.date
-            due = max((d for d in success_dates if d >= row.start_date), default=None)
+            processed, behind = _progress(conn, row, success_dates)
             accounts.append(
                 {
                     "account_id": row.account_id,
                     "name": row.name,
                     "processed_through": processed,
-                    "behind": due is not None and (processed is None or processed < due),
+                    "behind": behind,
+                    "last_failure": failures.get(row.account_id),
                 }
             )
         return {
@@ -103,3 +143,22 @@ def run_pass_allowed(data_dir):
     """Refused (pass_running) while a pass holds the lock; otherwise None."""
     if accounts_api.is_locked(data_dir):
         _refuse_running()
+
+
+def catch_up_allowed(data_dir, account_id):
+    """None when one account may be caught up now; otherwise NotFound
+    (account_not_found) or Refused (account_not_active, pass_running, not_behind)."""
+    with connect(data_dir) as conn:
+        account = None
+        for row in store.accounts(conn):
+            if row.account_id == account_id and row.mode != "backtest":
+                account = row
+        if account is None:
+            raise NotFound("account_not_found", f"no account {account_id!r}")
+        if account.status != "active":
+            raise Refused("account_not_active", f"account {account_id} is not active")
+        if accounts_api.is_locked(data_dir):
+            _refuse_running()
+        _, behind = _progress(conn, account, _success_dates(conn))
+        if not behind:
+            raise Refused("not_behind", f"account {account_id} is not behind")

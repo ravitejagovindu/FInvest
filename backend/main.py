@@ -1,6 +1,7 @@
-"""The backend for the Android app: 14 APIs, all data through core.service.api.
+"""The backend for the Android app: 15 APIs, all data through core.service.api.
 
-POST /jobs/run also starts one script, scripts.run_pass, in the background.
+POST /jobs/run and POST /accounts/{id}/catch-up also start one script,
+scripts.run_pass, in the background.
 """
 
 import hmac
@@ -159,8 +160,9 @@ def jobs():
     return door.jobs(DATA_DIR)
 
 
-def _start_pass():
-    """Start scripts.run_pass detached, its output appended to logs/pass.log."""
+def _start_pass(account_id=None):
+    """Start scripts.run_pass detached, its output appended to logs/pass.log.
+    With account_id, the pass catches up that account only."""
     data_dir = Path(DATA_DIR).resolve()
     logs = data_dir / "logs"
     logs.mkdir(parents=True, exist_ok=True)
@@ -171,9 +173,12 @@ def _start_pass():
         )
     else:
         options["start_new_session"] = True
+    command = [sys.executable, "-m", "scripts.run_pass", "--data-dir", str(data_dir)]
+    if account_id is not None:
+        command += ["--account", account_id]
     with open(logs / PASS_LOG, "ab") as output:
         subprocess.Popen(
-            [sys.executable, "-m", "scripts.run_pass", "--data-dir", str(data_dir)],
+            command,
             cwd=REPO_ROOT,
             stdin=subprocess.DEVNULL,
             stdout=output,
@@ -188,6 +193,13 @@ def _start_pass():
 def run_pass():
     door.run_pass_allowed(DATA_DIR)
     _start_pass()
+    return {"started": True}
+
+
+@app.post("/accounts/{account_id}/catch-up", status_code=202)
+def catch_up(account_id: str):
+    door.catch_up_allowed(DATA_DIR, account_id)
+    _start_pass(account_id)
     return {"started": True}
 
 
