@@ -49,6 +49,7 @@ import com.finvest.app.ui.theme.FType
 import com.finvest.app.util.DeckLoop
 import com.finvest.app.util.Figures
 import com.finvest.app.util.Format
+import com.finvest.app.util.Reasons
 
 /** Positions: Open and Closed, as a deck of ticket cards or a list of ticket rows. */
 @Composable
@@ -104,7 +105,7 @@ fun PositionsScreen(data: AppData, vm: AppViewModel, view: Int, onView: (Int) ->
                 }
                 val i = DeckLoop.wrap(closedIndex, shown.size)
                 Box(Modifier.rise(140)) {
-                    DeckHeader(DeckLoop.counter(i, shown.size), "Closed trades", closedCards) { closedCards = !closedCards }
+                    DeckHeader(DeckLoop.counter(i, shown.size), "Closed trades · Profit factor ${profitFactorText(all)}", closedCards) { closedCards = !closedCards }
                 }
                 if (shown.isEmpty()) {
                     Text("No trades match this filter.", style = FType.label.copy(fontWeight = FontWeight.Medium), color = c.muted, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth().padding(20.dp))
@@ -215,8 +216,13 @@ private fun ClosedCard(t: ClosedTrade) {
                 Monogram(Format.mono(t.symbol), 46.dp)
                 Column(Modifier.weight(1f)) {
                     Text(t.symbol, style = FType.symbol.copy(fontSize = FType.sectionTitle.fontSize), color = c.text, maxLines = 1)
-                    val why = Format.words(t.exitReason)
-                    if (why.isNotEmpty()) Box(Modifier.padding(top = 4.dp)) { InfoChip(why, c.muted) }
+                    val why = Reasons.words(t.exitReason)
+                    if (why.isNotEmpty() || t.rMultiple != null) {
+                        Row(Modifier.padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            if (why.isNotEmpty()) InfoChip(why, c.muted)
+                            t.rMultiple?.let { InfoChip(Format.rMultiple(it), col) }
+                        }
+                    }
                 }
             }
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -271,6 +277,7 @@ private fun ClosedRow(t: ClosedTrade, modifier: Modifier) {
         RowStory {
             Text(t.symbol, style = FType.symbol, color = c.text, maxLines = 1)
             DetailLine("${Format.dayMonth(t.entryDate)} → ${Format.dayMonth(t.exitDate)}" + (held?.let { " · ${Format.days(it)}" } ?: ""))
+            t.rMultiple?.let { DetailLine(Format.rMultiple(it), col) }
         }
     }
 }

@@ -73,6 +73,18 @@ object Format {
         return sign + rounded(value, 2).toPlainString() + "%"
     }
 
+    /** An R multiple, one decimal, signed: "+1.6R" or "−0.8R". */
+    fun rMultiple(value: Double): String {
+        val sign = if (value < 0 && !isZero(value, 1)) MINUS else "+"
+        return sign + rounded(value, 1).toPlainString() + "R"
+    }
+
+    /** A ratio to two decimals: "1.85". */
+    fun ratio(value: Double): String {
+        val sign = if (value < 0 && !isZero(value, 2)) MINUS else ""
+        return sign + rounded(value, 2).toPlainString()
+    }
+
     /** A stored limit as typed: 15.0 -> "15%", 1.5 -> "1.5%". */
     fun limitPct(value: Double): String = number(value) + "%"
 
