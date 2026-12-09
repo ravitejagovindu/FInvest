@@ -1,7 +1,14 @@
-"""The backend for the Android app: 11 APIs, all data through core.service.api."""
+"""The backend for the Android app: 14 APIs, all data through core.service.api.
+
+POST /jobs/run also starts one script, scripts.run_pass, in the background.
+"""
 
 import hmac
 import logging
+import os
+import subprocess
+import sys
+from pathlib import Path
 from typing import Optional
 
 from fastapi import Depends, FastAPI, Header, Request
@@ -16,6 +23,9 @@ from . import computed, settings as settings_module
 
 SETTINGS = settings_module.load()  # refuses to start on a bad setting
 DATA_DIR = SETTINGS.data_dir
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+PASS_LOG = "pass.log"  # in the data folder's logs
 
 log = logging.getLogger("backend")
 
@@ -142,3 +152,45 @@ def create_account(body: NewAccount):
 @app.delete("/accounts/{account_id}")
 def delete_account(account_id: str):
     return door.delete_account(DATA_DIR, account_id)
+
+
+@app.get("/jobs")
+def jobs():
+    return door.jobs(DATA_DIR)
+
+
+def _start_pass():
+    """Start scripts.run_pass detached, its output appended to logs/pass.log."""
+    data_dir = Path(DATA_DIR).resolve()
+    logs = data_dir / "logs"
+    logs.mkdir(parents=True, exist_ok=True)
+    options = {}
+    if os.name == "nt":
+        options["creationflags"] = (
+            subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP
+        )
+    else:
+        options["start_new_session"] = True
+    with open(logs / PASS_LOG, "ab") as output:
+        subprocess.Popen(
+            [sys.executable, "-m", "scripts.run_pass", "--data-dir", str(data_dir)],
+            cwd=REPO_ROOT,
+            stdin=subprocess.DEVNULL,
+            stdout=output,
+            stderr=subprocess.STDOUT,
+            env={**os.environ, "PYTHONIOENCODING": "utf-8"},
+            close_fds=True,
+            **options,
+        )
+
+
+@app.post("/jobs/run", status_code=202)
+def run_pass():
+    door.run_pass_allowed(DATA_DIR)
+    _start_pass()
+    return {"started": True}
+
+
+@app.post("/jobs/clear-stuck")
+def clear_stuck():
+    return door.clear_stuck_run(DATA_DIR)
