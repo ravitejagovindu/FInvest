@@ -26,12 +26,14 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import com.finvest.app.ui.screens.AccountPage
-import com.finvest.app.ui.screens.DailyJobPage
+import com.finvest.app.ui.screens.AccountsPage
 import com.finvest.app.ui.screens.MainScreen
+import com.finvest.app.ui.screens.MarketSyncPage
 import com.finvest.app.ui.screens.NewAccountScreen
 import com.finvest.app.ui.screens.PositionPage
 import com.finvest.app.ui.screens.ProfileScreen
 import com.finvest.app.ui.screens.ServerScreen
+import com.finvest.app.ui.screens.StrategiesPage
 import com.finvest.app.ui.screens.StrategyPage
 import com.finvest.app.ui.theme.FTheme
 import com.finvest.app.ui.theme.FinvestTheme
@@ -45,7 +47,9 @@ object Routes {
     const val STRATEGY = "strategy/{id}"
     const val NEW = "new"
     const val SERVER = "server"
-    const val JOBS = "jobs"
+    const val SYNC = "sync"
+    const val ACCOUNTS = "accounts"
+    const val STRATEGIES = "strategies"
 
     fun position(id: String) = "position/${android.net.Uri.encode(id)}"
     fun account(id: String) = "account/${android.net.Uri.encode(id)}"
@@ -139,8 +143,14 @@ private fun AppNav(vm: AppViewModel) {
                     },
                 )
             }
-            composable(Routes.JOBS) {
-                DailyJobPage(vm, onBack = { nav.popBackStack() })
+            composable(Routes.ACCOUNTS) {
+                AccountsPage(vm, nav)
+            }
+            composable(Routes.STRATEGIES) {
+                StrategiesPage(vm, nav)
+            }
+            composable(Routes.SYNC) {
+                MarketSyncPage(vm, onBack = { nav.popBackStack() })
             }
             composable(Routes.SERVER) {
                 ServerScreen(vm, firstLaunch = false, onDone = { nav.popBackStack() })
