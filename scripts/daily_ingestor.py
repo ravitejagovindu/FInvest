@@ -7,6 +7,11 @@ The only writer of the market database. Each day it loads is one job_runs row,
 which it closes itself: SUCCESS when the day is loaded, FAILED when it fails. Exit codes: 0 done or
 nothing due, 1 a day failed after its retries, 2 cannot start (bad arguments,
 data or config), 6 every due day was a holiday (HOLIDAY rows), 7 a run is already in progress.
+
+Every run that starts (not one that exits 7 or 2) then fetches the corporate
+actions of the 7 calendar days up to and including the seal date, whether or
+not it loaded a day. Their result line goes on the row of the last day loaded
+in the run, or only to the log. A failure there never changes the exit code.
 """
 
 import argparse
@@ -42,7 +47,8 @@ _UDIFF_FROM = "2024-07-01"
 # Waits between the attempts at one address, in seconds.
 _BACKOFF = (2, 4, 8)
 _ACTION_WAITS = (2, 4, 6, 8)
-_ACTION_DAYS = 45
+# The corporate actions window: this many calendar days up to the seal date.
+_ACTION_WINDOW_DAYS = 7
 
 _INDEX_URL = "https://archives.nseindia.com/content/indices/ind_close_all_{dmy}.csv"
 _INDEX_NAMES = {"nifty 50": "NIFTY50_INDEX", "india vix": "INDIA_VIX"}
@@ -613,9 +619,9 @@ def parse_subject(subject):
 
 
 def fetch_actions(fetcher, first, last):
-    """NSE's corporate-action list from first to last plus 45 days (ISO dates)."""
+    """NSE's corporate-action list from first to last, both included (ISO dates)."""
     start = date.fromisoformat(first)
-    end = date.fromisoformat(last) + timedelta(days=_ACTION_DAYS)
+    end = date.fromisoformat(last)
     url = _ACTIONS_URL.format(start=f"{start:%d-%m-%Y}", end=f"{end:%d-%m-%Y}")
     error = "no attempt"
     for wait in _ACTION_WAITS:
@@ -731,22 +737,40 @@ def main(argv=None):
             return _run(accounts, market, cfg, requested)
 
 
+def _seal(market):
+    """The market_data_lake seal date, or None when there is no seal row."""
+    row = market.execute(
+        "SELECT sealed_through FROM _guard_seal WHERE tbl = 'market_data_lake'"
+    ).fetchone()
+    return None if row is None else row[0]
+
+
 def _run(accounts, market, cfg, requested):
     try:
-        sealed = market.execute(
-            "SELECT sealed_through FROM _guard_seal WHERE tbl = 'market_data_lake'"
-        ).fetchone()
+        sealed = _seal(market)
     except sqlite3.Error as exc:
         log(f"cannot start: the market database cannot be read: {exc}")
         return 2
     if sealed is None:
         log("cannot start: market_data_lake has no seal row")
         return 2
-    sealed = sealed[0]
+    if requested is not None and requested <= sealed:
+        log(f"cannot load {requested}: the seal is at {sealed}")
+        return 2
+
+    fetcher = Fetcher(cfg["download_pause_seconds"], cfg["download_tries"])
+    loaded = []  # [date, job_runs row id, message] of each day loaded
+    code = _load_days(accounts, market, cfg, requested, sealed, fetcher, loaded)
+    _corporate_actions(accounts, market, fetcher, loaded)
+    return code
+
+
+def _load_days(accounts, market, cfg, requested, sealed, fetcher, loaded):
+    """Load each due day (or the requested one); returns the exit code.
+
+    Appends [date, job_runs row id, message] to loaded for each day loaded.
+    """
     if requested is not None:
-        if requested <= sealed:
-            log(f"cannot load {requested}: the seal is at {sealed}")
-            return 2
         dates = [requested]
     else:
         stamp = now()
@@ -757,8 +781,6 @@ def _run(accounts, market, cfg, requested):
         log(f"nothing due (sealed through {sealed})")
         return 0
 
-    fetcher = Fetcher(cfg["download_pause_seconds"], cfg["download_tries"])
-    loaded = []  # [date, job_runs row id, message] of each day loaded
     holidays = 0
     for day in dates:
         if requested is None:  # --date ignores the calendar tables
@@ -820,23 +842,37 @@ def _run(accounts, market, cfg, requested):
 
     if not loaded:
         return 6 if holidays == len(dates) else 0
-    _corporate_actions(accounts, market, fetcher, loaded)
     return 0
 
 
 def _corporate_actions(accounts, market, fetcher, loaded):
-    """Load the corporate actions once. A failure only adds a line to the last row."""
-    first, last = loaded[0][0], loaded[-1][0]
+    """Load the corporate actions of the 7 days up to the seal, once per run.
+
+    The result line goes on the row of the last day loaded, or only to the log
+    when no day was loaded. A failure is only that line.
+    """
     try:
+        last = _seal(market)
+        if last is None:
+            raise ValueError("market_data_lake has no seal row")
+        first = (
+            date.fromisoformat(last) - timedelta(days=_ACTION_WINDOW_DAYS - 1)
+        ).isoformat()
         new, differing = load_actions(market, fetch_actions(fetcher, first, last))
-        line = f"corporate actions: {new} new"
+        line = f"corporate actions {first} to {last}: {new} new"
         if differing:
             line += f", {differing} already stored with other values (unchanged)"
     except Exception as exc:  # the loaded days stay loaded whatever happens here
         line = f"corporate actions unavailable: {exc}"
+    if not loaded:
+        log(line)
+        return
     loaded[-1][2] += "; " + line
-    store.update_job_run(accounts, loaded[-1][1], message=loaded[-1][2])
-    log(f"{last}: {line}")
+    try:
+        store.update_job_run(accounts, loaded[-1][1], message=loaded[-1][2])
+    except Exception as exc:  # the exit code stays as it is
+        log(f"{loaded[-1][0]}: the corporate actions line could not be saved: {exc}")
+    log(f"{loaded[-1][0]}: {line}")
 
 
 if __name__ == "__main__":
