@@ -42,13 +42,13 @@ import com.finvest.app.ui.theme.FColors
 import com.finvest.app.ui.theme.FTheme
 import com.finvest.app.ui.theme.FType
 import com.finvest.app.util.Format
-import com.finvest.app.util.JobWords
+import com.finvest.app.util.SyncWords
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
-/** GET /jobs for a page, the starts (Run now, Catch up, Clear stuck run), and refreshing until a pass ends. */
+/** GET /jobs for a page, the starts (Sync now, Catch up, Fix stuck sync), and refreshing until a pass ends. */
 @Stable
 class JobsHolder(private val vm: AppViewModel, private val scope: CoroutineScope) {
     var jobs by mutableStateOf<Jobs?>(null)
@@ -82,7 +82,7 @@ class JobsHolder(private val vm: AppViewModel, private val scope: CoroutineScope
         scope.launch { load() }
     }
 
-    /** Start a pass (Run now or Catch up); on success, refresh every few seconds until it ends. */
+    /** Start a pass (Sync now or Catch up); on success, refresh every few seconds until it ends. */
     fun start(action: suspend () -> Result<Started>) {
         if (busy || running) return
         busy = true
@@ -120,11 +120,11 @@ class JobsHolder(private val vm: AppViewModel, private val scope: CoroutineScope
             var polls = 0
             try {
                 while (true) {
-                    delay(JobWords.POLL_SECONDS * 1000)
+                    delay(SyncWords.POLL_SECONDS * 1000)
                     polls++
                     val now = load() ?: continue
                     if (now.running) seen = true
-                    if (!JobWords.keepPolling(now.running, seen, polls)) break
+                    if (!SyncWords.keepPolling(now.running, seen, polls)) break
                 }
             } finally {
                 watching = false
@@ -142,17 +142,17 @@ fun rememberJobs(vm: AppViewModel, key: Any? = Unit): JobsHolder {
     return holder
 }
 
-fun kindColor(c: FColors, kind: JobWords.Kind): Color = when (kind) {
-    JobWords.Kind.RUNNING -> c.accent
-    JobWords.Kind.STUCK -> c.warn
-    JobWords.Kind.DONE -> c.gain
-    JobWords.Kind.FAILED -> c.loss
-    JobWords.Kind.HOLIDAY, JobWords.Kind.NONE -> c.muted
+fun kindColor(c: FColors, kind: SyncWords.Kind): Color = when (kind) {
+    SyncWords.Kind.RUNNING -> c.accent
+    SyncWords.Kind.STUCK -> c.warn
+    SyncWords.Kind.DONE -> c.gain
+    SyncWords.Kind.FAILED -> c.loss
+    SyncWords.Kind.HOLIDAY, SyncWords.Kind.NONE -> c.muted
 }
 
-/** The Daily job page: state, prices loaded through, accounts, recent runs, Run now and Clear stuck run. */
+/** The Market sync page: state, prices up to, accounts, recent syncs, Sync now and Fix stuck sync. */
 @Composable
-fun DailyJobPage(vm: AppViewModel, onBack: () -> Unit) {
+fun MarketSyncPage(vm: AppViewModel, onBack: () -> Unit) {
     val c = FTheme.colors
     val h = rememberJobs(vm)
     var confirming by remember { mutableStateOf(false) }
@@ -162,31 +162,31 @@ fun DailyJobPage(vm: AppViewModel, onBack: () -> Unit) {
         {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 if (jobs.stuck && !running) {
-                    SecondaryButton("Clear stuck run", { confirming = true }, enabled = !h.busy)
+                    SecondaryButton("Fix stuck sync", { confirming = true }, enabled = !h.busy)
                 }
-                PrimaryButton("Run now", { h.start { vm.runPass() } }, enabled = !running && !h.busy)
+                PrimaryButton("Sync now", { h.start { vm.runPass() } }, enabled = !running && !h.busy)
             }
         }
     }
-    PageFrame("Daily job", onBack, footer = footer) {
+    PageFrame("Market sync", onBack, footer = footer) {
         h.failure?.let { FailureCard(it.message, it.network) { h.reload() } }
         if (jobs == null) {
-            if (h.failure == null) Text("Loading the daily job…", style = FType.label, color = c.muted)
+            if (h.failure == null) Text("Loading the market sync…", style = FType.label, color = c.muted)
             return@PageFrame
         }
-        val kind = if (h.watching) JobWords.Kind.RUNNING else JobWords.state(jobs)
+        val kind = if (h.watching) SyncWords.Kind.RUNNING else SyncWords.state(jobs)
         val color = kindColor(c, kind)
         FCard(Modifier.fillMaxWidth()) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 Box(Modifier.padding(horizontal = 6.dp)) { LiveDot(color, 10.dp) }
                 Column(Modifier.weight(1f)) {
-                    Text("Daily job", style = FType.label.copy(fontWeight = FontWeight.Medium), color = c.muted)
+                    Text("Market sync", style = FType.label.copy(fontWeight = FontWeight.Medium), color = c.muted)
                     Text(
-                        jobs.loadedThrough?.let { "Prices loaded through ${Format.shortDate(it)}" } ?: "No prices loaded yet",
+                        jobs.loadedThrough?.let { "Prices up to ${Format.shortDate(it)}" } ?: "No prices loaded yet",
                         style = FType.value.copy(fontSize = FType.body.fontSize), color = c.text,
                     )
                 }
-                StatusChip(JobWords.word(kind), color)
+                StatusChip(SyncWords.word(kind), color)
             }
             if (h.watching) {
                 Text(
@@ -198,10 +198,10 @@ fun DailyJobPage(vm: AppViewModel, onBack: () -> Unit) {
         }
         h.actionError?.let { StatusBanner("Not done.", it, c.loss, Modifier.fillMaxWidth()) }
         h.cleared?.forEach { row ->
-            val k = JobWords.run(row.status, false)
+            val k = SyncWords.run(row.status, false)
             StatusBanner(
-                "${JobWords.word(k)}.",
-                "The run for ${Format.shortDate(row.runDate)} is now ${JobWords.word(k).lowercase()}.",
+                "${SyncWords.word(k)}.",
+                "The sync for ${Format.shortDate(row.runDate)} is now ${SyncWords.word(k).lowercase()}.",
                 kindColor(c, k),
                 Modifier.fillMaxWidth(),
             )
@@ -226,9 +226,9 @@ fun DailyJobPage(vm: AppViewModel, onBack: () -> Unit) {
             }
         }
 
-        SectionHeader("Recent runs")
+        SectionHeader("Recent syncs")
         if (jobs.runs.isEmpty()) {
-            Text("No runs yet.", style = FType.label, color = c.muted)
+            Text("No syncs yet.", style = FType.label, color = c.muted)
         } else {
             FCard(Modifier.fillMaxWidth(), padding = 0.dp) {
                 jobs.runs.forEachIndexed { i, run ->
@@ -267,15 +267,15 @@ fun AccountJobExtras(a: JobAccount, running: Boolean, busy: Boolean, onCatchUp: 
 @Composable
 private fun RunRow(run: JobRun, running: Boolean) {
     val c = FTheme.colors
-    val kind = JobWords.run(run.status, running)
+    val kind = SyncWords.run(run.status, running)
     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(Format.shortDate(run.runDate), style = FType.value, color = c.text, modifier = Modifier.weight(1f))
-            StatusChip(JobWords.word(kind), kindColor(c, kind))
+            StatusChip(SyncWords.word(kind), kindColor(c, kind))
         }
         val finished = Format.time(run.finished)?.let { " · finished $it" }.orEmpty()
         Text(
-            JobWords.retries(run.retries) + finished,
+            SyncWords.retries(run.retries) + finished,
             style = FType.label.copy(fontWeight = FontWeight.Medium), color = c.muted,
             modifier = Modifier.padding(top = 3.dp),
         )
@@ -285,29 +285,29 @@ private fun RunRow(run: JobRun, running: Boolean) {
     }
 }
 
-/** The confirm sheet for Clear stuck run: what will happen to each stuck row. */
+/** The confirm sheet for Fix stuck sync: what will happen to each stuck row. */
 @Composable
 private fun ClearSheet(jobs: Jobs, busy: Boolean, onDismiss: () -> Unit, onConfirm: () -> Unit) {
     val c = FTheme.colors
     val stuck = jobs.runs.filter { it.status == "IN_PROGRESS" }
     FSheet(onDismiss) {
-        Text("Clear the stuck run?", style = FType.sectionTitle.copy(fontSize = FType.sectionTitle.fontSize * 1.25f), color = c.text)
+        Text("Fix the stuck sync?", style = FType.sectionTitle.copy(fontSize = FType.sectionTitle.fontSize * 1.25f), color = c.text)
         Text(
-            "A run started and did not finish, and no pass is running now.",
+            "A sync started and did not finish, and no sync is in progress now.",
             style = FType.body.copy(fontSize = FType.body.fontSize * 0.93f), color = c.muted,
         )
         stuck.forEach { row ->
             val day = Format.shortDate(row.runDate)
             val sealed = jobs.loadedThrough != null && row.runDate <= jobs.loadedThrough
             if (sealed) {
-                StatusBanner("Done.", "The prices for $day were loaded, so the run is marked done and the accounts process $day on the next pass.", c.gain, Modifier.fillMaxWidth())
+                StatusBanner("Done.", "The prices for $day were loaded, so the sync is marked done and the accounts process $day on the next pass.", c.gain, Modifier.fillMaxWidth())
             } else {
-                StatusBanner("Failed.", "The prices for $day were not loaded, so the run is marked failed and the next pass loads $day again.", c.loss, Modifier.fillMaxWidth())
+                StatusBanner("Failed.", "The prices for $day were not loaded, so the sync is marked failed and the next pass loads $day again.", c.loss, Modifier.fillMaxWidth())
             }
         }
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             SecondaryButton("Cancel", onDismiss, Modifier.weight(1f))
-            PrimaryButton("Clear", onConfirm, Modifier.weight(1f), enabled = !busy)
+            PrimaryButton("Fix", onConfirm, Modifier.weight(1f), enabled = !busy)
         }
     }
 }

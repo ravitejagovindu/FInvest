@@ -161,13 +161,13 @@ fun AccountPage(vm: AppViewModel, accountId: String, onBack: () -> Unit, onViewe
             }
         }
 
-        // the daily job for this account: its last failure, and Catch up when it is behind
+        // the market sync for this account: its last failure, and Catch up when it is behind
         jobsHolder.jobs?.accounts?.firstOrNull { it.accountId == account.accountId }?.let { a ->
             if (a.behind || a.lastFailure != null) {
                 FCard(Modifier.fillMaxWidth()) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         Column(Modifier.weight(1f)) {
-                            Text("Daily job", style = FType.label.copy(fontWeight = FontWeight.Medium), color = c.muted)
+                            Text("Market sync", style = FType.label.copy(fontWeight = FontWeight.Medium), color = c.muted)
                             Text(
                                 "Processed through ${processedText(a)}",
                                 style = FType.value.copy(fontSize = FType.body.fontSize), color = if (a.behind) c.warn else c.text,
