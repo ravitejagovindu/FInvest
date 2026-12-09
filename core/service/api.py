@@ -1,4 +1,5 @@
-"""The door for the backend: reads and commands on the accounts file.
+"""The door for the backend: reads and commands on the accounts file, and the
+daily job (the pass lock, and the market file's seal, read only).
 
 Every function takes data_dir (the folder that holds accounts.db) first, opens
 the file with layout 3, closes it before returning, and returns plain data.
@@ -6,6 +7,7 @@ Errors are ServiceError subclasses: NotFound, Refused and Invalid.
 """
 
 from .commands import create_account, delete_account
+from .jobs import clear_stuck_run, jobs, run_pass_allowed
 from .reads import (
     Invalid,
     NotFound,

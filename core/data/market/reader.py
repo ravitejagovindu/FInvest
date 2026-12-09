@@ -68,6 +68,26 @@ def release_memory(db_path=None):
             snapshot.close()
 
 
+def sealed_through(db_path):
+    """The date prices are loaded through (the market_data_lake seal), or None.
+
+    Always read from the file, never from a copy in memory. None when the file,
+    the seal table or its row is missing.
+    """
+    path = Path(db_path)
+    if not path.is_file():
+        return None
+    try:
+        rows = _query(
+            path,
+            "SELECT sealed_through FROM _guard_seal WHERE tbl = 'market_data_lake'",
+            (),
+        )
+    except sqlite3.Error:
+        return None
+    return rows[0][0] if rows and rows[0][0] else None
+
+
 def sessions(db_path, as_of, start=None, end=None):
     """The session dates from start to end inclusive, oldest first."""
     as_of = _day(as_of)
