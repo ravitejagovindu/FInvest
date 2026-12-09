@@ -52,6 +52,7 @@ import com.finvest.app.ui.theme.FType
 import com.finvest.app.util.Figures
 import com.finvest.app.util.Figures.TicketState
 import com.finvest.app.util.Format
+import com.finvest.app.util.Reasons
 
 fun stateColor(c: FColors, s: TicketState): Color = when (s) {
     TicketState.PENDING -> c.accent
@@ -134,13 +135,19 @@ fun SuggestionsScreen(data: AppData, vm: AppViewModel) {
     if (selected != null) SuggestionSheet(selected, data, onDismiss = { open = null })
 }
 
+/** The ticket's stored reason in plain words, or null when it has none. */
+private fun reasonWords(t: Suggestion): String? = Reasons.words(t.reason).ifEmpty { null }
+
+/** The plain words as a sentence for the banner. */
+private fun sentence(words: String?): String? = words?.let { if (it.endsWith('.')) it else "$it." }
+
 /** The shares line, the same on rows and cards. */
 private fun sharesLine(t: Suggestion): String {
     val planned = t.sharesPlanned ?: 0
     val bought = t.sharesBought ?: 0
     return when (Figures.state(t)) {
-        TicketState.BLOCKED -> t.reason ?: "Not bought"
-        TicketState.CANCELLED -> t.reason ?: "Not bought"
+        TicketState.BLOCKED -> reasonWords(t) ?: "Not bought"
+        TicketState.CANCELLED -> reasonWords(t) ?: "Not bought"
         TicketState.REDUCED -> "$bought of $planned shares bought"
         TicketState.FILLED -> "${Format.shares(bought)} at ${t.fillPrice?.let(Format::price) ?: Format.DASH}"
         TicketState.PENDING -> "${Format.shares(planned)} at the open"
@@ -267,14 +274,15 @@ private fun SuggestionSheet(t: Suggestion, data: AppData, onDismiss: () -> Unit)
                 if (pair.size == 1) Box(Modifier.weight(1f))
             }
         }
+        val reason = sentence(reasonWords(t))
         val note = when (state) {
-            TicketState.PENDING -> t.reason ?: "Waiting for the next open."
-            TicketState.FILLED -> t.reason ?: "Bought as planned."
-            TicketState.REDUCED -> listOfNotNull(t.reason, t.reducedReason).joinToString(" ").ifEmpty {
+            TicketState.PENDING -> reason ?: "Waiting for the next open."
+            TicketState.FILLED -> reason ?: "Bought as planned."
+            TicketState.REDUCED -> listOfNotNull(reason, t.reducedReason).joinToString(" ").ifEmpty {
                 "Bought ${t.sharesBought ?: 0} of ${t.sharesPlanned ?: 0} shares."
             }
-            TicketState.BLOCKED -> t.reason ?: "Not bought."
-            TicketState.CANCELLED -> t.reason ?: "Not bought."
+            TicketState.BLOCKED -> reason ?: "Not bought."
+            TicketState.CANCELLED -> reason ?: "Not bought."
         }
         val banner = if (state != TicketState.REDUCED && t.reducedReason != null) "$note ${t.reducedReason}" else note
         StatusBanner("${state.word}.", banner, col)

@@ -9,6 +9,7 @@ import com.finvest.app.net.FinvestApi
 import com.finvest.app.net.JobRun
 import com.finvest.app.net.Jobs
 import com.finvest.app.net.NewAccountRequest
+import com.finvest.app.net.Performance
 import com.finvest.app.net.Position
 import com.finvest.app.net.Started
 import com.finvest.app.net.StrategyDetail
@@ -35,6 +36,7 @@ data class AppData(
     val positions: List<Position> = emptyList(),
     val trades: List<ClosedTrade> = emptyList(),
     val suggestions: List<Suggestion> = emptyList(),
+    val performance: Performance? = null,
     val loading: Boolean = false,
     val loaded: Boolean = false,
     val failure: ApiClient.Failure? = null,
@@ -91,6 +93,8 @@ class Repository(private val saveCurrent: suspend (String?) -> Unit) {
                         val positions = async { api.positions(currentId) }
                         val trades = async { api.trades(currentId) }
                         val suggestions = async { api.suggestions(currentId) }
+                        // Performance only adds to the Dashboard: when it fails, the rest still shows.
+                        val performance = async { optional { api.performance(currentId) } }
                         AppData(
                             accounts = list,
                             strategies = strategies.await(),
@@ -101,6 +105,7 @@ class Repository(private val saveCurrent: suspend (String?) -> Unit) {
                             positions = positions.await(),
                             trades = trades.await(),
                             suggestions = suggestions.await(),
+                            performance = performance.await(),
                             loaded = true,
                         )
                     }
@@ -166,6 +171,15 @@ class Repository(private val saveCurrent: suspend (String?) -> Unit) {
 
     /** POST /accounts/{id}/catch-up: starts a catch-up pass for one account. */
     suspend fun catchUp(accountId: String): Result<Started> = call { it.catchUp(accountId) }
+
+    /** The block's result, or null when it fails (a cancellation still cancels). */
+    private suspend fun <T> optional(block: suspend () -> T): T? = try {
+        block()
+    } catch (e: CancellationException) {
+        throw e
+    } catch (_: Exception) {
+        null
+    }
 
     private suspend fun <T> call(block: suspend (FinvestApi) -> T): Result<T> {
         val api = api ?: return Result.failure(IllegalStateException("No server address is set"))

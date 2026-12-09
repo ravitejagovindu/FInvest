@@ -7,7 +7,7 @@ import retrofit2.http.POST
 import retrofit2.http.Path
 import retrofit2.http.Query
 
-/** The backend's APIs: the 11 of phase 9b, and the daily job and catch-up of phase 9d. */
+/** The backend's APIs: the 11 of phase 9b, the daily job and catch-up of phase 9d, and performance (9e). */
 interface FinvestApi {
     @GET("accounts")
     suspend fun accounts(): List<Account>
@@ -17,6 +17,9 @@ interface FinvestApi {
 
     @GET("accounts/{id}/values")
     suspend fun values(@Path("id") accountId: String, @Query("since") since: String? = null): List<DailyValue>
+
+    @GET("accounts/{id}/performance")
+    suspend fun performance(@Path("id") accountId: String): Performance
 
     @GET("accounts/{id}/positions")
     suspend fun positions(@Path("id") accountId: String): List<Position>

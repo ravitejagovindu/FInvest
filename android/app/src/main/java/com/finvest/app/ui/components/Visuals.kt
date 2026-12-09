@@ -19,7 +19,9 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
@@ -29,6 +31,7 @@ import androidx.compose.ui.unit.dp
 import com.finvest.app.ui.theme.FTheme
 import com.finvest.app.ui.theme.FType
 import com.finvest.app.ui.theme.Tokens
+import com.finvest.app.util.Figures
 import kotlin.math.max
 import kotlin.math.min
 
@@ -119,23 +122,42 @@ fun Ring(fraction: Float, centre: String, size: Dp = 58.dp, stroke: Dp = 7.dp, c
     }
 }
 
-/** The daily-value chart: a 2.6px accent line over a fading accent area. No axes, no grid. */
+/**
+ * The daily-value chart: a 2.6px accent line over a fading accent area. No axes, no grid.
+ * With [benchmark] (one value per point, null where there is none), a second dashed line in
+ * [benchmarkColor] on the same scale; null points are skipped.
+ */
 @Composable
-fun ValueChart(points: List<Double>, modifier: Modifier = Modifier) {
+fun ValueChart(
+    points: List<Double>,
+    modifier: Modifier = Modifier,
+    benchmark: List<Double?> = emptyList(),
+    benchmarkColor: Color = Color.Unspecified,
+) {
     val draw = grow(1f, 1700)
     val line = Tokens.chartLine
     Canvas(modifier.fillMaxWidth().height(70.dp)) {
         if (points.size < 2) return@Canvas
-        val mn = points.min()
-        val mx = points.max()
+        val all = points + benchmark.filterNotNull()
+        val mn = all.min()
+        val mx = all.max()
         val span = (mx - mn).let { if (it == 0.0) 1.0 else it }
         val w = size.width
         val h = size.height
         fun y(v: Double) = (0.08f + (1 - ((v - mn) / span).toFloat()) * 0.84f) * h
+        fun x(i: Int) = i * w / (points.size - 1)
         val path = Path()
         points.forEachIndexed { i, v ->
-            val x = i * w / (points.size - 1)
-            if (i == 0) path.moveTo(x, y(v)) else path.lineTo(x, y(v))
+            if (i == 0) path.moveTo(x(i), y(v)) else path.lineTo(x(i), y(v))
+        }
+        val bench = Path()
+        var started = false
+        var drawn = 0
+        benchmark.take(points.size).forEachIndexed { i, v ->
+            if (v == null) return@forEachIndexed
+            if (!started) bench.moveTo(x(i), y(v)) else bench.lineTo(x(i), y(v))
+            started = true
+            drawn++
         }
         val area = Path().apply {
             addPath(path)
@@ -146,8 +168,39 @@ fun ValueChart(points: List<Double>, modifier: Modifier = Modifier) {
         drawPath(area, Brush.verticalGradient(listOf(line.copy(alpha = 0.45f * draw), line.copy(alpha = 0f))))
         // the line draws in from the left
         clipRect(left = -4f, top = -10f, right = max(0f, min(w * draw, w)) + 4f, bottom = h + 10f) {
+            if (drawn >= 2) {
+                drawPath(
+                    bench, benchmarkColor,
+                    style = Stroke(
+                        1.6.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round,
+                        pathEffect = PathEffect.dashPathEffect(floatArrayOf(5.dp.toPx(), 4.dp.toPx())),
+                    ),
+                )
+            }
             drawPath(path, line, style = Stroke(2.6.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
         }
+    }
+}
+
+/**
+ * The drawdown bar: a chip track whose full width is [Figures.DRAWDOWN_SCALE_PCT]; the filled part
+ * (loss) is the drawdown now, and a tick marks the worst.
+ */
+@Composable
+fun DrawdownBar(nowPct: Double, worstPct: Double, modifier: Modifier = Modifier) {
+    val c = FTheme.colors
+    val p = grow(1f, 1200)
+    val now = Figures.drawdownFill(nowPct).toFloat()
+    val worst = Figures.drawdownFill(worstPct).toFloat()
+    Canvas(modifier.fillMaxWidth().height(20.dp)) {
+        val h = 10.dp.toPx()
+        val top = (size.height - h) / 2
+        val w = size.width
+        drawRoundRect(c.chip, Offset(0f, top), Size(w, h), CornerRadius(h / 2))
+        if (now > 0f) drawRoundRect(c.loss, Offset(0f, top), Size(max(h, now * w * p), h), CornerRadius(h / 2))
+        val tick = 3.dp.toPx()
+        val tx = (worst * w * p).coerceIn(tick / 2, w - tick / 2)
+        drawRoundRect(c.text.copy(alpha = 0.7f), Offset(tx - tick / 2, 0f), Size(tick, size.height), CornerRadius(2.dp.toPx()))
     }
 }
 

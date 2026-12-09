@@ -1,10 +1,16 @@
 """The door's reads, and its errors. Every read returns plain data."""
 
 from contextlib import closing, contextmanager
-from datetime import date
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 from core.data.accounts import store
+from core.data.market import reader as market
+
+_INDIA = timezone(timedelta(hours=5, minutes=30))
+# India time from which today's session counts as due: the ingestor's today_from
+# in core/config/shared.toml (the door does not read the config).
+_TODAY_FROM = "19:00"
 
 
 class ServiceError(Exception):
@@ -242,8 +248,52 @@ def get_strategy(data_dir, strategy_id):
         return _strategy_dict(conn, row)
 
 
+def _market_path(data_dir):
+    return Path(data_dir) / "market.db"
+
+
+def benchmark(data_dir, start, end):
+    """The Nifty 50 index close for each trading day from start to end, both
+    included, oldest first: [{"date", "close"}]. Days with no index bar are left
+    out. Read only, from the market file."""
+    try:
+        start = date.fromisoformat(str(start)).isoformat()
+        end = date.fromisoformat(str(end)).isoformat()
+    except ValueError:
+        raise Invalid("bad_date", "start and end must be YYYY-MM-DD dates")
+    path = _market_path(data_dir)
+    if not path.is_file():
+        raise NotFound("no_market", f"there is no market database at {path}")
+    if start > end:
+        return []
+    bars = market.bars(
+        path, Path(data_dir) / "reference", market.INDEX_SYMBOL, end, start=start
+    )
+    return [{"date": bar.trade_date, "close": bar.close} for bar in bars]
+
+
+def expected_through(holidays, now):
+    """The latest date on or before now's date that is a weekday and not in
+    holidays; now's date counts only from _TODAY_FROM, otherwise the search
+    starts the day before. now is an India-time datetime; returns ISO text."""
+    day = now.date()
+    if now.strftime("%H:%M") < _TODAY_FROM:
+        day -= timedelta(days=1)
+    while day.weekday() >= 5 or day.isoformat() in holidays:
+        day -= timedelta(days=1)
+    return day.isoformat()
+
+
+def _expected_through(data_dir):
+    path = _market_path(data_dir)
+    if not path.is_file():
+        return None
+    return expected_through(market.holidays(path), datetime.now(_INDIA))
+
+
 def data_status(data_dir):
-    """The latest SUCCESS day of the evening scripts and their newest row."""
+    """The latest SUCCESS day of the evening scripts, their newest row, and the
+    latest day whose prices are expected (null without a market file)."""
     with connect(data_dir) as conn:
         success = store.job_runs(conn, status="SUCCESS")
         newest = store.job_runs(conn)
@@ -258,4 +308,5 @@ def data_status(data_dir):
                 "status": newest[0].status,
                 "outcome": newest[0].outcome,
             },
+            "expected_through": _expected_through(data_dir),
         }

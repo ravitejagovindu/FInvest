@@ -190,11 +190,32 @@ data class LatestRun(
     @SerialName("outcome") val outcome: String?,
 )
 
-/** GET /status. */
+/** GET /status. `expected_through` (phase 9e) is null without a market file. */
 @Serializable
 data class DataStatus(
     @SerialName("last_success") val lastSuccess: LastSuccess?,
     @SerialName("latest") val latest: LatestRun?,
+    @SerialName("expected_through") val expectedThrough: String? = null,
+)
+
+/** One point of the performance curve: the account's equity and Nifty scaled to the start capital. */
+@Serializable
+data class CurvePoint(
+    @SerialName("date") val date: String,
+    @SerialName("account") val account: Double,
+    @SerialName("nifty") val nifty: Double?,
+)
+
+/** GET /accounts/{id}/performance (phase 9e). */
+@Serializable
+data class Performance(
+    @SerialName("start_capital") val startCapital: Double,
+    @SerialName("value") val value: Double?,
+    @SerialName("return_pct") val returnPct: Double?,
+    @SerialName("nifty_return_pct") val niftyReturnPct: Double?,
+    @SerialName("curve") val curve: List<CurvePoint>,
+    @SerialName("drawdown_now_pct") val drawdownNowPct: Double?,
+    @SerialName("drawdown_worst_pct") val drawdownWorstPct: Double?,
 )
 
 /** POST /accounts body. */

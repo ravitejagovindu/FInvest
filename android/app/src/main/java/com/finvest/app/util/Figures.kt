@@ -74,6 +74,31 @@ object Figures {
         )
     }
 
+    /**
+     * Profit factor: gross profit of the winning trades over gross loss of the losing trades, by
+     * net_pnl. Null when there is no trade or no losing trade.
+     */
+    fun profitFactor(trades: List<ClosedTrade>): Double? {
+        val profit = trades.filter { it.netPnl > 0 }.sumOf { it.netPnl }
+        val loss = trades.filter { it.netPnl < 0 }.sumOf { -it.netPnl }
+        return if (trades.isEmpty() || loss == 0.0) null else profit / loss
+    }
+
+    // ---------- drawdown ----------
+
+    /** The drawdown bar's full width, in percent: a fixed scale, not a limit. */
+    const val DRAWDOWN_SCALE_PCT = 35.0
+
+    /** Where a drawdown sits on the bar, 0..1. */
+    fun drawdownFill(pct: Double): Double = (pct / DRAWDOWN_SCALE_PCT).coerceIn(0.0, 1.0)
+
+    /** Whether to show the Prices behind banner: expected is set and later than the latest prices date. */
+    fun pricesBehind(expected: String?, latest: String?): Boolean {
+        val e = Format.date(expected) ?: return false
+        val l = Format.date(latest) ?: return false
+        return e.isAfter(l)
+    }
+
     // ---------- the account page limits ----------
 
     data class Limit(

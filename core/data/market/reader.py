@@ -88,6 +88,22 @@ def sealed_through(db_path):
     return rows[0][0] if rows and rows[0][0] else None
 
 
+def holidays(db_path):
+    """The set of dates (ISO text) in market_holidays.
+
+    Always read from the file, never from a copy in memory. Empty when the file
+    or the table is missing.
+    """
+    path = Path(db_path)
+    if not path.is_file():
+        return set()
+    try:
+        rows = _query(path, "SELECT day FROM market_holidays", ())
+    except sqlite3.Error:
+        return set()
+    return {row[0] for row in rows if row[0]}
+
+
 def sessions(db_path, as_of, start=None, end=None):
     """The session dates from start to end inclusive, oldest first."""
     as_of = _day(as_of)
