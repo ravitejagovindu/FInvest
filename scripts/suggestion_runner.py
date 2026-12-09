@@ -1,16 +1,29 @@
 """Suggestion runner: runs every loaded day the active accounts have not done.
 
 python -m scripts.suggestion_runner --data-dir <live folder> [--config <file>]
+                                    [--account <id>]
 
 The only writer of account data. For each session an account has not done, it
 runs the strategies' proposals once, then each account's Engine day, in the same
 order as the backtest runner. It only reads job_runs: the days to do are those
 with a SUCCESS row. Exit 0, or 1 if any account failed.
+
+With --account, only that account is processed (its missing loaded days, in
+order); proposals already stored for a day are reused. An unknown, backtest or
+not-active account exits 2.
+
+The runner is the only writer of account_failures.json next to accounts.db: one
+entry per account that failed, {account_id, session, reason, at}. A failure
+writes the account's entry; a day saved removes it.
 """
 
 import argparse
+import json
+import os
 import sys
+import tempfile
 from contextlib import closing
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from core.config import loader
@@ -22,15 +35,89 @@ from scripts import strategies_info
 # The strategy of each strategy id.
 _STRATEGIES = {momentum_calm.ID: momentum_calm}
 
+FAILURES_FILE = "account_failures.json"
+
+_INDIA = timezone(timedelta(hours=5, minutes=30))
+
 
 def log(text):
     print(text, flush=True)
+
+
+class Failures:
+    """The last-failure record: account_failures.json, written whole each time.
+
+    A missing or unreadable file is read as no entries. A write that cannot be
+    made is logged and never stops the runner.
+    """
+
+    def __init__(self, path):
+        self.path = None if path is None else Path(path)
+
+    def _read(self):
+        try:
+            with open(self.path, encoding="utf-8") as handle:
+                entries = json.load(handle)
+        except (OSError, ValueError):
+            return []
+        if not isinstance(entries, list):
+            return []
+        return [e for e in entries if isinstance(e, dict) and "account_id" in e]
+
+    def _write(self, entries):
+        folder = self.path.parent
+        fd, temp = tempfile.mkstemp(prefix=".account_failures.", suffix=".tmp", dir=folder)
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as handle:
+                json.dump(entries, handle, indent=2)
+                handle.flush()
+                os.fsync(handle.fileno())
+            os.replace(temp, self.path)
+        except BaseException:
+            try:
+                os.unlink(temp)
+            except OSError:
+                pass
+            raise
+
+    def failed(self, account_id, session, reason):
+        """Write the account's entry, replacing any older one."""
+        if self.path is None:
+            return
+        entries = [e for e in self._read() if e["account_id"] != account_id]
+        entries.append(
+            {
+                "account_id": account_id,
+                "session": str(session),
+                "reason": str(reason),
+                "at": datetime.now(_INDIA).replace(microsecond=0, tzinfo=None).isoformat(),
+            }
+        )
+        entries.sort(key=lambda e: str(e["account_id"]))
+        try:
+            self._write(entries)
+        except OSError as exc:
+            log(f"cannot write {self.path.name}: {exc}")
+
+    def saved(self, account_id):
+        """Remove the account's entry, when it has one."""
+        if self.path is None:
+            return
+        entries = self._read()
+        kept = [e for e in entries if e["account_id"] != account_id]
+        if len(kept) == len(entries):
+            return
+        try:
+            self._write(kept)
+        except OSError as exc:
+            log(f"cannot write {self.path.name}: {exc}")
 
 
 def main(argv=None):
     parser = argparse.ArgumentParser(prog="python -m scripts.suggestion_runner")
     parser.add_argument("--data-dir", required=True)
     parser.add_argument("--config")
+    parser.add_argument("--account")
     args = parser.parse_args(argv)
 
     data_dir = Path(args.data_dir)
@@ -51,18 +138,40 @@ def main(argv=None):
         "stale_exit_sessions": cfg["engine"]["stale_exit_sessions"],
     }
     universe = dict(cfg["universe"])
+    failures = Failures(data_dir / FAILURES_FILE)
     with closing(store.open_store(data_dir / "accounts.db", layout=3)) as conn:
-        return run(conn, market, settings, universe)
+        if args.account is not None:
+            refusal = _account_refusal(conn, args.account)
+            if refusal:
+                log(f"cannot start: {refusal}")
+                return 2
+        return run(conn, market, settings, universe, failures, only=args.account)
 
 
-def run(conn, market, settings, universe):
+def _account_refusal(conn, account_id):
+    """Why --account cannot run this account, or None."""
+    for row in store.accounts(conn):
+        if row.account_id == account_id:
+            if row.mode == "backtest":
+                return f"account {account_id} is a backtest account"
+            if row.status != "active":
+                return f"account {account_id} is not active"
+            return None
+    return f"there is no account {account_id}"
+
+
+def run(conn, market, settings, universe, failures=None, only=None):
     """Do every pending session of every active account. Returns the exit status.
 
     An account that fails on a session saves nothing for it and is stopped for
     this pass; its later sessions are neither attempted nor marked. job_runs is
     only read. First, each strategy's current version is refreshed in the
     strategies table (a strategy with no row there is left alone).
+
+    With only (an account id), just that account is processed, and a strategy
+    that already has proposals stored for a session does not propose again.
     """
+    failures = failures or Failures(None)
     for sid, strategy in _STRATEGIES.items():
         store.refresh_strategy_version(
             conn, sid, strategies_info.describe(strategy)["version"]
@@ -72,6 +181,8 @@ def run(conn, market, settings, universe):
     work = []  # (account row as a dict, its strategy ids, sessions to do)
     for row in store.accounts(conn, status="active"):
         if row.mode == "backtest":
+            continue
+        if only is not None and row.account_id != only:
             continue
         work.append(
             (
@@ -87,6 +198,7 @@ def run(conn, market, settings, universe):
         stopped.add(account_id)
         log(f"{session}: {account_id} FAILED: {reason}")
         log(f"account {account_id} stopped at {session}, later days not attempted")
+        failures.failed(account_id, session, reason)
 
     for session in sorted({s for _, _, sessions in work for s in sessions}):
         live = []
@@ -102,7 +214,12 @@ def run(conn, market, settings, universe):
             continue
         try:
             _propose(
-                conn, session, {sid for _, ids in live for sid in ids}, market, universe
+                conn,
+                session,
+                {sid for _, ids in live for sid in ids},
+                market,
+                universe,
+                reuse=only is not None,
             )
             proposals = [row._asdict() for row in store.proposals(conn, session)]
         except Exception as exc:  # no proposals, so no account can run this session
@@ -114,9 +231,11 @@ def run(conn, market, settings, universe):
                 _run_account_day(
                     conn, account, session, proposals, exit_settings, settings, market
                 )
-                log(f"{session}: {account['account_id']} done")
             except Exception as exc:  # one account failing does not stop the others
                 stop(account["account_id"], session, exc)
+                continue
+            log(f"{session}: {account['account_id']} done")
+            failures.saved(account["account_id"])
     return 1 if stopped else 0
 
 
@@ -130,9 +249,15 @@ def _sessions_to_do(conn, account, loaded):
     ]
 
 
-def _propose(conn, session, strategy_ids, market, universe):
-    """Each strategy proposes once for the session; a non-empty answer is saved."""
+def _propose(conn, session, strategy_ids, market, universe, reuse=False):
+    """Each strategy proposes once for the session; a non-empty answer is saved.
+
+    With reuse, a strategy that already has proposals stored for the session
+    does not propose again.
+    """
     for strategy_id in sorted(strategy_ids):
+        if reuse and store.proposals(conn, session, strategy_id):
+            continue
         found = _STRATEGIES[strategy_id].propose(session, market, universe)
         if found:
             store.save_proposals(conn, strategy_id, session, found)

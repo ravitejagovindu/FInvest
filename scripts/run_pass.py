@@ -1,12 +1,15 @@
 """One pass: the calendar updater, the ingestor, then the runner if the ingestor exited 0.
 
-python -m scripts.run_pass --data-dir <live folder> [--config <file>]
+python -m scripts.run_pass --data-dir <live folder> [--config <file>] [--account <id>]
 
 Holds the pass lock of the data folder for the whole pass. If another pass holds
 it, it logs "a pass is already running" and exits 7, changing nothing. Exit 0
 when the pass ran (whatever the scripts' own exit codes, which are logged), 2 if
 it cannot start. It never opens a database. The scheduler runs its passes
 through locked_pass.
+
+With --account <id>, the pass (still holding the lock) starts only the runner
+with --account <id>: no calendar updater, no ingestor.
 """
 
 import argparse
@@ -52,11 +55,11 @@ def print_log(text):
         pass
 
 
-def _start(module, data_dir, config_path, log):
+def _start(module, data_dir, config_path, log, extra=()):
     """Run a script to its end, copy its output to the log, return its exit code."""
     command = [
         sys.executable, "-m", module, "--data-dir", str(data_dir),
-        "--config", str(config_path),
+        "--config", str(config_path), *extra,
     ]
     log(f"starting {module}")
     done = subprocess.run(
@@ -101,6 +104,17 @@ def run_pass(data_dir, config_path, log):
     log(f"{RUNNER} exited {code}" + ("" if code == 0 else " (an account failed)"))
 
 
+def catch_up(data_dir, config_path, account_id, log):
+    """A catch-up pass, without the lock: only the runner, for one account."""
+    try:
+        code = _start(RUNNER, data_dir, config_path, log, ("--account", account_id))
+    except OSError as exc:
+        log(f"cannot start {RUNNER}: {exc}")
+        return
+    meaning = {0: "", 1: " (the account failed)", 2: " (it could not start)"}
+    log(f"{RUNNER} exited {code}" + meaning.get(code, " (unexpected exit code)"))
+
+
 def locked_pass(data_dir, config_path, log):
     """One pass while holding the pass lock. False, with nothing run, when the
     lock is held elsewhere."""
@@ -116,6 +130,7 @@ def main(argv=None):
     parser = argparse.ArgumentParser(prog="python -m scripts.run_pass")
     parser.add_argument("--data-dir", required=True)
     parser.add_argument("--config")
+    parser.add_argument("--account")
     args = parser.parse_args(argv)
 
     data_dir = Path(args.data_dir).resolve()
@@ -133,8 +148,12 @@ def main(argv=None):
         if not config_path.is_file():
             print_log(f"cannot start: there is no config file {config_path}")
             return 2
-        print_log("pass started")
-        run_pass(data_dir, config_path, print_log)
+        if args.account is None:
+            print_log("pass started")
+            run_pass(data_dir, config_path, print_log)
+        else:
+            print_log(f"catch-up pass started for {args.account}")
+            catch_up(data_dir, config_path, args.account, print_log)
         print_log("pass ended")
     return 0
 
