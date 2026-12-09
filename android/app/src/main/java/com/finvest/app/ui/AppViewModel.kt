@@ -8,9 +8,12 @@ import com.finvest.app.data.Repository
 import com.finvest.app.net.Account
 import com.finvest.app.net.ApiClient
 import com.finvest.app.net.ConnectionSettings
+import com.finvest.app.net.JobRun
+import com.finvest.app.net.Jobs
 import com.finvest.app.net.NewAccountRequest
 import com.finvest.app.net.PhoneSettings
 import com.finvest.app.net.Position
+import com.finvest.app.net.Started
 import com.finvest.app.net.StrategyDetail
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -72,4 +75,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     suspend fun createAccount(body: NewAccountRequest): Result<Account> = repository.createAccount(body)
 
     suspend fun deleteAccount(accountId: String): Result<String> = repository.deleteAccount(accountId)
+
+    suspend fun jobs(): Result<Jobs> = repository.jobs()
+
+    suspend fun runPass(): Result<Started> = repository.runPass()
+
+    suspend fun clearStuck(): Result<List<JobRun>> = repository.clearStuck()
+
+    suspend fun catchUp(accountId: String): Result<Started> = repository.catchUp(accountId)
 }

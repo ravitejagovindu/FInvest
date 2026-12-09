@@ -26,6 +26,7 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import com.finvest.app.ui.screens.AccountPage
+import com.finvest.app.ui.screens.DailyJobPage
 import com.finvest.app.ui.screens.MainScreen
 import com.finvest.app.ui.screens.NewAccountScreen
 import com.finvest.app.ui.screens.PositionPage
@@ -44,6 +45,7 @@ object Routes {
     const val STRATEGY = "strategy/{id}"
     const val NEW = "new"
     const val SERVER = "server"
+    const val JOBS = "jobs"
 
     fun position(id: String) = "position/${android.net.Uri.encode(id)}"
     fun account(id: String) = "account/${android.net.Uri.encode(id)}"
@@ -136,6 +138,9 @@ private fun AppNav(vm: AppViewModel) {
                         nav.popBackStack(Routes.MAIN, inclusive = false)
                     },
                 )
+            }
+            composable(Routes.JOBS) {
+                DailyJobPage(vm, onBack = { nav.popBackStack() })
             }
             composable(Routes.SERVER) {
                 ServerScreen(vm, firstLaunch = false, onDone = { nav.popBackStack() })

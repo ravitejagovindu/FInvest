@@ -40,6 +40,7 @@ import com.finvest.app.ui.open
 import com.finvest.app.ui.theme.FTheme
 import com.finvest.app.ui.theme.FType
 import com.finvest.app.util.Format
+import com.finvest.app.util.JobWords
 
 /** Profile: accounts, + New account, strategies and Settings. Nothing signs in. */
 @Composable
@@ -103,6 +104,19 @@ fun ProfileScreen(vm: AppViewModel, nav: NavHostController) {
                     }
                     FIcon(FIcons.NEXT, c.muted, 18.dp)
                 }
+            }
+        }
+
+        SectionHeader("Daily job", "Runs and accounts")
+        FCard(Modifier.fillMaxWidth(), padding = 0.dp) {
+            Column(Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) {
+                val latest = data.status?.latest
+                val word = when (latest?.status) {
+                    null -> "None yet"
+                    "IN_PROGRESS" -> "Running"
+                    else -> JobWords.word(JobWords.run(latest.status, false))
+                }
+                KeyValueRow("Last run", word, divider = false, onClick = { nav.open(Routes.JOBS) })
             }
         }
 
