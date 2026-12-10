@@ -9,7 +9,7 @@ from core.data.accounts import api as accounts_api
 from core.data.accounts import store
 from core.data.market import reader as market
 
-from .reads import Invalid, NotFound, Refused, connect
+from .reads import Invalid, NotFound, Refused, connect, own_accounts, owner_only
 
 _INDIA = timezone(timedelta(hours=5, minutes=30))
 _RUN_FIELDS = ("run_date", "started", "finished", "retries", "status", "outcome", "message")
@@ -72,8 +72,9 @@ def _progress(conn, account, success_dates):
     return processed, due is not None and (processed is None or processed < due)
 
 
-def jobs(data_dir, limit=10):
-    """The daily job: running, stuck, loaded_through, the newest runs, the accounts."""
+def jobs(data_dir, user, limit=10):
+    """The daily job: running, stuck, loaded_through, the newest runs (shared),
+    and the user's own accounts."""
     if not isinstance(limit, int) or isinstance(limit, bool) or limit < 1:
         raise Invalid("bad_limit", "limit must be a whole number, 1 or more")
     with connect(data_dir) as conn:
@@ -83,9 +84,7 @@ def jobs(data_dir, limit=10):
         success_dates = [row.run_date for row in rows if row.status == "SUCCESS"]
         failures = _last_failures(data_dir)
         accounts = []
-        for row in store.accounts(conn):
-            if row.mode == "backtest":
-                continue
+        for row in own_accounts(conn, user):
             processed, behind = _progress(conn, row, success_dates)
             accounts.append(
                 {
@@ -105,14 +104,16 @@ def jobs(data_dir, limit=10):
         }
 
 
-def clear_stuck_run(data_dir):
-    """Close every IN_PROGRESS row while no pass runs; returns the changed rows.
+def clear_stuck_run(data_dir, user):
+    """Owner only: close every IN_PROGRESS row while no pass runs; returns the
+    changed rows.
 
     A row whose day is sealed becomes SUCCESS, any other FAILED with outcome
     CLEARED. The pass lock is held while the rows change, so no pass can start
     meanwhile.
     """
     with connect(data_dir) as conn:
+        owner_only(conn, user)
         lock = accounts_api.try_lock(data_dir)
         if lock is None:
             _refuse_running()
@@ -139,19 +140,23 @@ def clear_stuck_run(data_dir):
             return [_run_dict(rows[row_id]) for row_id in changed]
 
 
-def run_pass_allowed(data_dir):
-    """Refused (pass_running) while a pass holds the lock; otherwise None."""
+def run_pass_allowed(data_dir, user):
+    """Owner only (Refused owner_only); Refused (pass_running) while a pass holds
+    the lock; otherwise None."""
+    with connect(data_dir) as conn:
+        owner_only(conn, user)
     if accounts_api.is_locked(data_dir):
         _refuse_running()
 
 
-def catch_up_allowed(data_dir, account_id):
-    """None when one account may be caught up now; otherwise NotFound
-    (account_not_found) or Refused (account_not_active, pass_running, not_behind)."""
+def catch_up_allowed(data_dir, user, account_id):
+    """None when one of the user's accounts may be caught up now; otherwise
+    NotFound (account_not_found, also for another user's account) or Refused
+    (account_not_active, pass_running, not_behind)."""
     with connect(data_dir) as conn:
         account = None
-        for row in store.accounts(conn):
-            if row.account_id == account_id and row.mode != "backtest":
+        for row in own_accounts(conn, user):
+            if row.account_id == account_id:
                 account = row
         if account is None:
             raise NotFound("account_not_found", f"no account {account_id!r}")

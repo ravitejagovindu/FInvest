@@ -46,9 +46,11 @@ def validate_strategy(strategy_id, backtest_dir, live_dir, runs=None, config_pat
     if strategy is None:
         raise CannotStart(f"unknown strategy {strategy_id!r}; known: {sorted(registered())}")
     try:
-        marks = gates.marks.load(config_path)
+        config = _config(config_path)
     except loader.ConfigError as error:
         raise CannotStart(f"the config cannot be read: {error}") from None
+    marks = dict(config["validation"])  # the gates' pass marks
+    live_costs = dict(config["costs"])  # only used to upgrade the live accounts layout
     if runs is None:
         runs = marks["random_runs"]
     if runs < 1:
@@ -63,7 +65,9 @@ def validate_strategy(strategy_id, backtest_dir, live_dir, runs=None, config_pat
         raise CannotStart(f"there is no backtest data: no market database at {db_path}")
     if not live_file.is_file():
         raise CannotStart(f"there is no accounts file at {live_file}")
-    with closing(store.open_store(live_file, layout=store.LAYOUT_VALIDATION)) as conn:
+    with closing(
+        store.open_store(live_file, layout=store.LAYOUT_VALIDATION, costs=live_costs)
+    ) as conn:
         if store.strategy(conn, strategy_id) is None:
             raise CannotStart(f"the live accounts file has no row for {strategy_id!r}")
 
@@ -118,9 +122,16 @@ def validate_strategy(strategy_id, backtest_dir, live_dir, runs=None, config_pat
         "baseline": {"beaten": beaten, "runs": made},
         "reason": reason,
     }
-    with closing(store.open_store(live_file, layout=store.LAYOUT_VALIDATION)) as conn:
+    with closing(
+        store.open_store(live_file, layout=store.LAYOUT_VALIDATION, costs=live_costs)
+    ) as conn:
         store.save_validation(conn, strategy_id, version, verdict, figures)
     return {"strategy_id": strategy_id, "version": version, "verdict": verdict, "figures": figures}
+
+
+def _config(config_path):
+    """The whole config at config_path (default: the shared config)."""
+    return loader.load(config_path or Path(loader.__file__).with_name("shared.toml"))
 
 
 def _run_window(strategy_id, side, sessions, backtest_dir, market, config_path):

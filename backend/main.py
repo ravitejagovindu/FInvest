@@ -1,16 +1,17 @@
-"""The backend for the Android app: 16 APIs, all data through core.service.api.
+"""The backend for the Android app: 24 APIs, all data through core.service.api.
 
+Every API except POST /register, POST /login and POST /reset-password needs
+the header Authorization: Bearer <token>; a missing or unknown token gets 401.
 POST /jobs/run and POST /accounts/{id}/catch-up also start one script,
 scripts.run_pass, in the background.
 """
 
-import hmac
 import logging
 import os
 import subprocess
 import sys
 from pathlib import Path
-from typing import Optional
+from typing import Dict, NamedTuple, Optional
 
 from fastapi import Depends, FastAPI, Header, Request
 from fastapi.exceptions import RequestValidationError
@@ -35,24 +36,52 @@ def _error(status, code, message):
     return JSONResponse(status_code=status, content={"code": code, "message": message})
 
 
-def require_key(x_api_key: Optional[str] = Header(default=None)):
-    if x_api_key is None or not hmac.compare_digest(
-        x_api_key.encode(), SETTINGS.api_key.encode()
-    ):
-        raise StarletteHTTPException(401, "a valid X-API-Key header is required")
+class Signed(NamedTuple):
+    """The signed-in user of a request (as the door returns it) and its token."""
+
+    user: dict
+    token: str
 
 
-# The key check exists only when auth is on; with auth off there is no key dependency.
-app = FastAPI(
-    title="FInvest backend",
-    dependencies=[Depends(require_key)] if SETTINGS.auth_enabled else [],
-)
+def _bearer(authorization):
+    if not authorization:
+        return None
+    kind, _, token = authorization.strip().partition(" ")
+    token = token.strip()
+    if kind.lower() != "bearer" or not token:
+        return None
+    return token
+
+
+def signed_in(authorization: Optional[str] = Header(default=None)) -> Signed:
+    """The request's user, from its bearer token; 401 when missing or unknown."""
+    token = _bearer(authorization)
+    if token is None:
+        raise StarletteHTTPException(401, "sign in first")
+    try:
+        user = door.whoami(DATA_DIR, token)
+    except door.NotFound as exc:
+        if exc.code == "not_signed_in":
+            raise StarletteHTTPException(401, "sign in first") from None
+        raise
+    return Signed(user, token)
+
+
+def current_user(signed: Signed = Depends(signed_in)) -> dict:
+    return signed.user
+
+
+app = FastAPI(title="FInvest backend")
 
 
 @app.exception_handler(door.ServiceError)
 async def _service_error(request: Request, exc: door.ServiceError):
-    status = 404 if isinstance(exc, door.NotFound) else 409 if isinstance(
-        exc, door.Refused) else 422
+    if isinstance(exc, door.NotFound):
+        status = 401 if exc.code == "not_signed_in" else 404
+    elif isinstance(exc, door.Refused):
+        status = 403 if exc.code == "owner_only" else 409
+    else:
+        status = 422
     return _error(status, exc.code, exc.message)
 
 
@@ -65,7 +94,7 @@ async def _bad_request(request: Request, exc: RequestValidationError):
 
 @app.exception_handler(StarletteHTTPException)
 async def _http_error(request: Request, exc: StarletteHTTPException):
-    code = {401: "unauthorized", 404: "not_found", 405: "method_not_allowed"}.get(
+    code = {401: "not_signed_in", 404: "not_found", 405: "method_not_allowed"}.get(
         exc.status_code, "http_error")
     return _error(exc.status_code, code, str(exc.detail))
 
@@ -76,34 +105,107 @@ async def _unexpected(request: Request, exc: Exception):
     return _error(500, "internal_error", "internal error")
 
 
-def _account_with_figures(acct):
+def _account_with_figures(acct, user):
     account_id = acct["account_id"]
     return computed.account(
         acct,
-        door.daily_values(DATA_DIR, account_id),
-        door.open_positions(DATA_DIR, account_id),
+        door.daily_values(DATA_DIR, user, account_id),
+        door.open_positions(DATA_DIR, user, account_id),
     )
 
 
+# Sign-in
+
+
+class Register(BaseModel):
+    username: str
+    display_name: str
+    password: str
+
+
+class Login(BaseModel):
+    username: str
+    password: str
+
+
+class ChangePassword(BaseModel):
+    old_password: str
+    new_password: str
+
+
+class ResetPassword(BaseModel):
+    username: str
+    recovery_code: str
+    new_password: str
+
+
+@app.post("/register", status_code=201)
+def register(body: Register):
+    return door.register(DATA_DIR, body.username, body.display_name, body.password)
+
+
+@app.post("/login")
+def login(body: Login):
+    return door.login(DATA_DIR, body.username, body.password)
+
+
+@app.post("/reset-password")
+def reset_password(body: ResetPassword):
+    return door.reset_password(
+        DATA_DIR, body.username, body.recovery_code, body.new_password
+    )
+
+
+@app.post("/logout")
+def logout(signed: Signed = Depends(signed_in)):
+    return door.logout(DATA_DIR, signed.token)
+
+
+@app.get("/me")
+def me(user: dict = Depends(current_user)):
+    return user
+
+
+@app.post("/change-password")
+def change_password(body: ChangePassword, signed: Signed = Depends(signed_in)):
+    return door.change_password(
+        DATA_DIR, signed.token, body.old_password, body.new_password
+    )
+
+
+@app.post("/users/{username}/reset")
+def reset_user(username: str, signed: Signed = Depends(signed_in)):
+    return door.owner_reset_user(DATA_DIR, signed.token, username)
+
+
+@app.get("/cost-defaults")
+def cost_defaults(user: dict = Depends(current_user)):
+    return door.cost_defaults(DATA_DIR)
+
+
+# Accounts, strategies and the market status
+
+
 @app.get("/accounts")
-def list_accounts():
-    return [_account_with_figures(a) for a in door.list_accounts(DATA_DIR)]
+def list_accounts(user: dict = Depends(current_user)):
+    return [_account_with_figures(a, user) for a in door.list_accounts(DATA_DIR, user)]
 
 
 @app.get("/accounts/{account_id}")
-def get_account(account_id: str):
-    return _account_with_figures(door.get_account(DATA_DIR, account_id))
+def get_account(account_id: str, user: dict = Depends(current_user)):
+    return _account_with_figures(door.get_account(DATA_DIR, user, account_id), user)
 
 
 @app.get("/accounts/{account_id}/values")
-def daily_values(account_id: str, since: Optional[str] = None):
-    return door.daily_values(DATA_DIR, account_id, since)
+def daily_values(account_id: str, since: Optional[str] = None,
+                 user: dict = Depends(current_user)):
+    return door.daily_values(DATA_DIR, user, account_id, since)
 
 
 @app.get("/accounts/{account_id}/performance")
-def performance(account_id: str):
-    acct = door.get_account(DATA_DIR, account_id)
-    daily = door.daily_values(DATA_DIR, account_id)
+def performance(account_id: str, user: dict = Depends(current_user)):
+    acct = door.get_account(DATA_DIR, user, account_id)
+    daily = door.daily_values(DATA_DIR, user, account_id)
     nifty = []
     if daily:
         nifty = door.benchmark(DATA_DIR, daily[0]["date"], daily[-1]["date"])
@@ -111,32 +213,32 @@ def performance(account_id: str):
 
 
 @app.get("/accounts/{account_id}/positions")
-def positions(account_id: str):
-    return [computed.position(p) for p in door.open_positions(DATA_DIR, account_id)]
+def positions(account_id: str, user: dict = Depends(current_user)):
+    return [computed.position(p) for p in door.open_positions(DATA_DIR, user, account_id)]
 
 
 @app.get("/accounts/{account_id}/trades")
-def trades(account_id: str):
-    return [computed.trade(t) for t in door.closed_trades(DATA_DIR, account_id)]
+def trades(account_id: str, user: dict = Depends(current_user)):
+    return [computed.trade(t) for t in door.closed_trades(DATA_DIR, user, account_id)]
 
 
 @app.get("/accounts/{account_id}/suggestions")
-def suggestions(account_id: str):
-    return [computed.suggestion(t) for t in door.suggestions(DATA_DIR, account_id)]
+def suggestions(account_id: str, user: dict = Depends(current_user)):
+    return [computed.suggestion(t) for t in door.suggestions(DATA_DIR, user, account_id)]
 
 
 @app.get("/strategies")
-def strategies():
-    return door.strategies(DATA_DIR)
+def strategies(user: dict = Depends(current_user)):
+    return door.strategies(DATA_DIR, user)
 
 
 @app.get("/strategies/{strategy_id}")
-def get_strategy(strategy_id: str):
-    return door.get_strategy(DATA_DIR, strategy_id)
+def get_strategy(strategy_id: str, user: dict = Depends(current_user)):
+    return door.get_strategy(DATA_DIR, user, strategy_id)
 
 
 @app.get("/status")
-def status():
+def status(user: dict = Depends(current_user)):
     return door.data_status(DATA_DIR)
 
 
@@ -150,24 +252,25 @@ class NewAccount(BaseModel):
     max_sector_pct: float
     strategy_id: str
     start_date: Optional[str] = None
+    costs: Optional[Dict[str, float]] = None
 
 
 @app.post("/accounts", status_code=201)
-def create_account(body: NewAccount):
+def create_account(body: NewAccount, user: dict = Depends(current_user)):
     if body.mode == "live":  # rejected here, before the door is called
         return _error(409, "live_not_enabled", "live accounts are not enabled")
-    created = door.create_account(DATA_DIR, **body.model_dump())
-    return _account_with_figures(created)
+    created = door.create_account(DATA_DIR, user, **body.model_dump())
+    return _account_with_figures(created, user)
 
 
 @app.delete("/accounts/{account_id}")
-def delete_account(account_id: str):
-    return door.delete_account(DATA_DIR, account_id)
+def delete_account(account_id: str, user: dict = Depends(current_user)):
+    return door.delete_account(DATA_DIR, user, account_id)
 
 
 @app.get("/jobs")
-def jobs():
-    return door.jobs(DATA_DIR)
+def jobs(user: dict = Depends(current_user)):
+    return door.jobs(DATA_DIR, user)
 
 
 def _start_pass(account_id=None):
@@ -200,19 +303,19 @@ def _start_pass(account_id=None):
 
 
 @app.post("/jobs/run", status_code=202)
-def run_pass():
-    door.run_pass_allowed(DATA_DIR)
+def run_pass(user: dict = Depends(current_user)):
+    door.run_pass_allowed(DATA_DIR, user)
     _start_pass()
     return {"started": True}
 
 
 @app.post("/accounts/{account_id}/catch-up", status_code=202)
-def catch_up(account_id: str):
-    door.catch_up_allowed(DATA_DIR, account_id)
+def catch_up(account_id: str, user: dict = Depends(current_user)):
+    door.catch_up_allowed(DATA_DIR, user, account_id)
     _start_pass(account_id)
     return {"started": True}
 
 
 @app.post("/jobs/clear-stuck")
-def clear_stuck():
-    return door.clear_stuck_run(DATA_DIR)
+def clear_stuck(user: dict = Depends(current_user)):
+    return door.clear_stuck_run(DATA_DIR, user)

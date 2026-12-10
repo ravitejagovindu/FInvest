@@ -1,12 +1,25 @@
-"""The door for the backend: reads and commands on the accounts file, and the
-daily job (the pass lock, and the market file's seal, read only). From the
-market file it also reads, read only, the Nifty index closes and the holidays.
+"""The door for the backend: sign-in, reads and commands on the accounts file,
+and the daily job (the pass lock, and the market file's seal, read only). From
+the market file it also reads, read only, the Nifty index closes and the
+holidays; from the config, read only, the trading costs (only to upgrade the
+accounts file to layout 5).
 
 Every function takes data_dir (the folder that holds accounts.db) first, opens
-the file with layout 4, closes it before returning, and returns plain data.
-Errors are ServiceError subclasses: NotFound, Refused and Invalid.
+the file with the live layout, closes it before returning, and returns plain
+data. Account functions take the signed-in user (as the sign-in functions
+return it) next: an account that is not the user's is NotFound, exactly as an
+unknown one. Errors are ServiceError subclasses: NotFound, Refused and Invalid.
 """
 
+from .auth import (
+    change_password,
+    login,
+    logout,
+    owner_reset_user,
+    register,
+    reset_password,
+    whoami,
+)
 from .commands import create_account, delete_account
 from .jobs import catch_up_allowed, clear_stuck_run, jobs, run_pass_allowed
 from .reads import (
@@ -16,6 +29,7 @@ from .reads import (
     ServiceError,
     benchmark,
     closed_trades,
+    cost_defaults,
     daily_values,
     data_status,
     get_account,

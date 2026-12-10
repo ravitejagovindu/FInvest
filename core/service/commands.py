@@ -13,7 +13,41 @@ from .reads import (
     account_dict,
     _account_row,
     connect,
+    own_accounts,
+    user_row,
 )
+
+# The cost values a new account may set; a missing one comes from the cost
+# defaults. Percentages are at most 100.
+_COST_PCT_KEYS = {key for key in store.COST_KEYS if key.endswith("_pct")}
+
+
+def _costs(given, defaults):
+    """The new account's eight cost values: given over the defaults."""
+    if given is None:
+        given = {}
+    if not isinstance(given, dict):
+        raise Invalid("bad_costs", "costs must be an object of cost values")
+    unknown = sorted(set(given) - set(store.COST_KEYS))
+    if unknown:
+        raise Invalid("bad_costs", f"unknown cost keys {unknown}")
+    result = {}
+    for key in store.COST_KEYS:
+        value = given.get(key, None if defaults is None else defaults.get(key))
+        if value is None:
+            raise Invalid("bad_costs", f"no value for the cost {key}")
+        ok = (
+            isinstance(value, (int, float))
+            and not isinstance(value, bool)
+            and math.isfinite(value)
+            and value >= 0
+            and (key not in _COST_PCT_KEYS or value <= 100)
+        )
+        if not ok:
+            limit = "from 0 to 100" if key in _COST_PCT_KEYS else "0 or more"
+            raise Invalid("bad_costs", f"the cost {key} must be a number {limit}")
+        result[key] = float(value)
+    return result
 
 
 def _today():
@@ -35,6 +69,7 @@ def _number(name, value, top=None):
 
 def create_account(
     data_dir,
+    user,
     name,
     mode,
     start_capital,
@@ -44,8 +79,11 @@ def create_account(
     max_sector_pct,
     strategy_id,
     start_date=None,
+    costs=None,
 ):
-    """Create an active account running one strategy; returns it as get_account."""
+    """Create an active account of the user running one strategy; returns it
+    as get_account. costs holds any of the eight cost values; a missing one
+    comes from the cost defaults. Names are unique per user."""
     if mode not in ("paper", "live"):
         raise Invalid("bad_mode", "mode must be paper or live")
     if mode == "live" and not store.LIVE_ENABLED:
@@ -64,9 +102,13 @@ def create_account(
     ):
         raise Invalid("bad_max_positions", "max_positions must be a whole number, 1 or more")
 
+    if costs is not None and not isinstance(costs, dict):
+        raise Invalid("bad_costs", "costs must be an object of cost values")
+
     with connect(data_dir) as conn:
-        taken = {row.name.lower() for row in store.accounts(conn)
-                 if row.mode != "backtest"}
+        owner = user_row(conn, user)
+        account_costs = _costs(costs, store.cost_defaults(conn))
+        taken = {row.name.lower() for row in own_accounts(conn, user)}
         if name.lower() in taken:
             raise Refused("name_taken", f"an account named {name!r} already exists")
         strategy = store.strategy(conn, strategy_id)
@@ -111,6 +153,8 @@ def create_account(
             max_positions,
             max_total_risk_pct,
             max_sector_pct,
+            user_id=owner.user_id,
+            costs=account_costs,
         )
         try:
             store.attach_strategy(
@@ -123,19 +167,19 @@ def create_account(
         except BaseException:
             store.delete_account(conn, account_id)
             raise
-        return account_dict(conn, _account_row(conn, account_id), True)
+        return account_dict(conn, _account_row(conn, account_id, user), user, True)
 
 
-def delete_account(data_dir, account_id):
-    """Delete a paper account and its history; returns its id."""
+def delete_account(data_dir, user, account_id):
+    """Delete one of the user's accounts and its history; returns its id. The
+    user's last account cannot be deleted. Another user's account, and a
+    backtest account, are reported as unknown."""
     with connect(data_dir) as conn:
-        rows = store.accounts(conn)
+        rows = own_accounts(conn, user)
         found = [row for row in rows if row.account_id == account_id]
         if not found:
             raise NotFound("account_not_found", f"no account {account_id!r}")
-        if found[0].mode == "backtest":
-            raise Refused("backtest_account", "a backtest account cannot be deleted")
-        if sum(1 for row in rows if row.mode != "backtest") == 1:
+        if len(rows) == 1:
             raise Refused("last_account", "the only account cannot be deleted")
         store.delete_account(conn, account_id)
         return account_id
