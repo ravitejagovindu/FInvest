@@ -17,6 +17,12 @@ def main(arguments=None):
     parser.add_argument("--data-dir", required=True, help="the data folder")
     parser.add_argument("--account", default="backtest", help="account id")
     parser.add_argument("--config", help="path to the shared config")
+    parser.add_argument(
+        "--strategy",
+        action="append",
+        dest="strategies",
+        help="a strategy id the run uses (repeatable; default: all registered)",
+    )
     # These are used when the account is created; later they must match it.
     parser.add_argument("--capital", type=float, dest="start_capital")
     parser.add_argument("--risk-per-trade", type=float, dest="risk_per_trade_pct")
@@ -44,6 +50,7 @@ def main(arguments=None):
             given.account,
             given.config,
             details,
+            strategies=given.strategies,
         )
     except Refused as error:
         parser.exit(1, f"refused: {error}\n")

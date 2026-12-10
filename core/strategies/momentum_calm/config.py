@@ -8,6 +8,9 @@ DESCRIPTION = ("Once a month, on the first trading day, it picks stocks with str
                "allow. Each buy gets a stop at least 8% below the price. The stop "
                "follows the highest close upward and never moves down. A position "
                "is sold on the day its price touches the stop.")
+# The last date the settings were tuned on. Never moved; not part of the
+# settings fingerprint.
+TUNED_THROUGH = "2026-12-03"
 PARAMS = {"ret_long": 252, "ret_skip": 21, "min_closes": 240, "top_n": 25,
           "tie_adtv_sessions": 20, "calm_window": 252}
 EXIT = {"rule": "trailing_atr_floor",
