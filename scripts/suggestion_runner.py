@@ -139,7 +139,7 @@ def main(argv=None):
     }
     universe = dict(cfg["universe"])
     failures = Failures(data_dir / FAILURES_FILE)
-    with closing(store.open_store(data_dir / "accounts.db", layout=3)) as conn:
+    with closing(store.open_store(data_dir / "accounts.db", layout=4)) as conn:
         if args.account is not None:
             refusal = _account_refusal(conn, args.account)
             if refusal:
