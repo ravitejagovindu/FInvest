@@ -112,9 +112,16 @@ private fun ValidationCard(v: Validation?) {
             return@FCard
         }
         val passed = v.verdict == ValidationWords.PASSED
+        val overridden = ValidationWords.overridden(v)
+        val f = v.figures
         Row(Modifier.padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            StatusChip(v.verdict, if (passed) c.gain else c.loss)
+            StatusChip(ValidationWords.chip(v), if (passed) c.gain else c.loss)
             Text(ValidationWords.validatedAt(v.at), style = muted, color = c.muted)
+        }
+        if (overridden) {
+            ValidationWords.reason(f?.reason)?.let {
+                Text(it, style = FType.body.copy(fontWeight = FontWeight.SemiBold), color = c.text, modifier = Modifier.padding(top = 8.dp))
+            }
         }
         Row(Modifier.padding(top = 10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             if (v.current) {
@@ -125,8 +132,8 @@ private fun ValidationCard(v: Validation?) {
                 Text("For older settings: run it again before approving", style = FType.label.copy(fontWeight = FontWeight.Bold), color = c.warn)
             }
         }
-        val f = v.figures
-        if (f != null && f.gates.isNotEmpty()) {
+        val baselineNotRun = ValidationWords.baselineNotRun(v)
+        if (f != null && (f.gates.isNotEmpty() || baselineNotRun)) {
             Column(Modifier.padding(top = 10.dp)) {
                 f.gates.forEachIndexed { i, g ->
                     if (i > 0) Box(Modifier.fillMaxWidth().height(1.dp).background(c.line))
@@ -140,7 +147,18 @@ private fun ValidationCard(v: Validation?) {
                         Text(ValidationWords.gateLine(g, f.baseline), style = muted, color = c.muted, textAlign = TextAlign.End)
                     }
                 }
+                if (baselineNotRun) {
+                    if (f.gates.isNotEmpty()) Box(Modifier.fillMaxWidth().height(1.dp).background(c.line))
+                    Row(Modifier.fillMaxWidth().padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        FIcon(FIcons.DASH, c.muted, 18.dp, description = "Not run")
+                        Text(ValidationWords.BASELINE_NOT_RUN, style = muted, color = c.muted, modifier = Modifier.weight(1f))
+                    }
+                }
             }
+        }
+        if (overridden) {
+            FactTile(ValidationWords.JUDGED_ON, ValidationWords.window(f?.windows?.inSample), modifier = Modifier.fillMaxWidth().padding(top = 10.dp))
+            return@FCard
         }
         Row(Modifier.fillMaxWidth().padding(top = 10.dp).height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             FactTile("Judged on (out of sample)", ValidationWords.window(f?.windows?.outOfSample), modifier = Modifier.weight(1f).fillMaxHeight())
