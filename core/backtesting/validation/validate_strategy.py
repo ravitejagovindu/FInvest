@@ -1,0 +1,205 @@
+"""Validating a strategy on the years it was not tuned on.
+
+The in-sample window runs from the first session of the backtest data to the
+strategy's TUNED_THROUGH; the out-of-sample window from the session after it to
+the last sealed session. Both run as normal backtests, with this strategy only,
+on their own val accounts; the out-of-sample window also runs against random
+picks in memory. The gates judge the out-of-sample run; the in-sample figures
+are for reference. The result goes to the strategy's row in the live accounts
+file. Nothing here changes a status.
+"""
+
+import shutil
+from contextlib import closing
+from pathlib import Path
+
+from core.data.accounts import store
+from core.data.market import reader
+from scripts import strategies_info
+
+from ..backtest_runner import Refused, registered, run_backtest
+from .gates import api as gates
+
+# The random baseline's default number of runs.
+DEFAULT_RUNS = 100
+# The JSON figures keep this many decimals.
+_DECIMALS = 4
+# Read when the market file has no seal: every session counts.
+_FAR_FUTURE = "9999-12-31"
+
+
+class CannotStart(Exception):
+    """The validation cannot start: nothing was run or written."""
+
+
+def validate_strategy(strategy_id, backtest_dir, live_dir, runs=DEFAULT_RUNS, config_path=None):
+    """Validate a strategy and write the result to its row in the live file.
+
+    Returns {"strategy_id", "version", "verdict", "figures"}. Raises
+    CannotStart for an unknown strategy, a missing folder or file, a strategy
+    without a row in the live file, no backtest data, or a run the backtest
+    refuses.
+    """
+    strategy = registered().get(strategy_id)
+    if strategy is None:
+        raise CannotStart(f"unknown strategy {strategy_id!r}; known: {sorted(registered())}")
+    if runs < 1:
+        raise CannotStart(f"runs must be 1 or more, not {runs}")
+    backtest_dir, live_dir = Path(backtest_dir).resolve(), Path(live_dir).resolve()
+    db_path = backtest_dir / "market.db"
+    live_file = live_dir / "accounts.db"
+    for folder in (backtest_dir, live_dir):
+        if not folder.is_dir():
+            raise CannotStart(f"there is no folder {folder}")
+    if not db_path.is_file():
+        raise CannotStart(f"there is no backtest data: no market database at {db_path}")
+    if not live_file.is_file():
+        raise CannotStart(f"there is no accounts file at {live_file}")
+    with closing(store.open_store(live_file, layout=store.LAYOUT_VALIDATION)) as conn:
+        if store.strategy(conn, strategy_id) is None:
+            raise CannotStart(f"the live accounts file has no row for {strategy_id!r}")
+
+    version = strategies_info.describe(strategy)["version"]
+    market = {"db_path": str(db_path), "ref_dir": str(backtest_dir / "reference")}
+    last = reader.sealed_through(db_path) or _FAR_FUTURE
+    every = reader.sessions(market["db_path"], last)
+    if not every:
+        raise CannotStart(f"there is no backtest data in {db_path}")
+    tuned = strategy.TUNED_THROUGH
+    inside = [s for s in every if s <= tuned]
+    outside = [s for s in every if s > tuned]
+
+    try:
+        in_figures = None
+        if inside:
+            run = _run_window(strategy_id, "in", inside, backtest_dir, market, config_path)
+            in_figures = {g["gate"]: g["figure"] for g in _window_gates(run)}
+        gate_list, beaten, made, reason = [], 0, 0, None
+        if outside:
+            run = _run_window(strategy_id, "out", outside, backtest_dir, market, config_path)
+            randoms = _random_returns(strategy_id, outside, backtest_dir, market, runs, config_path)
+            gate_list = [
+                *_window_gates(run),
+                gates.random_baseline.check(run["return_pct"], randoms),
+            ]
+            beaten = gates.random_baseline.beaten(run["return_pct"], randoms)
+            made = len(randoms)
+            if run["failures"]:
+                reason = (
+                    f"the out-of-sample run failed {run['failures']} integrity checks"
+                )
+        else:
+            reason = "no out-of-sample years"
+    except Refused as error:
+        raise CannotStart(f"the backtest refused a run: {error}") from None
+
+    passed = reason is None and all(g["passed"] for g in gate_list)
+    verdict = "Passed" if passed else "Not passed"
+    figures = {
+        "windows": {
+            "in": [inside[0], inside[-1]] if inside else None,
+            "out": [outside[0], outside[-1]] if outside else None,
+        },
+        "runs": made,
+        "gates": [{**g, "figure": _rounded(g["figure"])} for g in gate_list],
+        "in_sample": (
+            None
+            if in_figures is None
+            else {name: _rounded(value) for name, value in in_figures.items()}
+        ),
+        "baseline": {"beaten": beaten, "runs": made},
+        "reason": reason,
+    }
+    with closing(store.open_store(live_file, layout=store.LAYOUT_VALIDATION)) as conn:
+        store.save_validation(conn, strategy_id, version, verdict, figures)
+    return {"strategy_id": strategy_id, "version": version, "verdict": verdict, "figures": figures}
+
+
+def _run_window(strategy_id, side, sessions, backtest_dir, market, config_path):
+    """Run one window as a normal backtest on its val account; its numbers."""
+    name = f"val_{strategy_id}_{side}"
+    # The validation's own run folder from an earlier validation is replaced.
+    old = backtest_dir / "runs" / name
+    if old.is_dir():
+        shutil.rmtree(old)
+    outcome = run_backtest(
+        name,
+        sessions[0],
+        sessions[-1],
+        backtest_dir,
+        name,
+        config_path,
+        {},
+        strategies=[strategy_id],
+    )
+    with closing(store.open_store(backtest_dir / "accounts.db")) as conn:
+        capital = next(
+            a.start_capital for a in store.accounts(conn) if a.account_id == name
+        )
+        history = store.history(conn, name)
+    equities = [row.equity for row in history["daily"]]
+    return {
+        "start_capital": capital,
+        "equities": equities,
+        "net_pnls": [trade.net_pnl for trade in history["closed_trades"]],
+        "return_pct": (equities[-1] / capital - 1) * 100,
+        "index_return_pct": _index_return_pct(market, sessions),
+        "failures": len(outcome.failures),
+    }
+
+
+def _window_gates(run):
+    """The five gates that judge one window, as their results."""
+    return [
+        gates.enough_trades.check(len(run["net_pnls"])),
+        gates.expectancy.check(run["net_pnls"]),
+        gates.profit_factor.check(run["net_pnls"]),
+        gates.max_drawdown.check(run["start_capital"], run["equities"]),
+        gates.alpha.check(run["return_pct"], run["index_return_pct"]),
+    ]
+
+
+def _index_return_pct(market, sessions):
+    """The Nifty 50 index return from the first session's close to the last's.
+
+    None if the index has no bar on either of them.
+    """
+    bars = reader.bars(
+        market["db_path"], market["ref_dir"], reader.INDEX_SYMBOL, sessions[-1],
+        start=sessions[0],
+    )
+    closes = {bar.trade_date: bar.close for bar in bars}
+    first, last = closes.get(sessions[0]), closes.get(sessions[-1])
+    if not first or last is None:
+        return None
+    return (last / first - 1) * 100
+
+
+def _random_returns(strategy_id, sessions, backtest_dir, market, runs, config_path):
+    """The returns of the random-pick runs over the window, seeds 1 to runs."""
+    cache = {}
+    returns = []
+    reader.load_into_memory(market["db_path"], market["ref_dir"], sessions[-1])
+    try:
+        for seed in range(1, runs + 1):
+            result = run_backtest(
+                f"val_{strategy_id}_random",
+                sessions[0],
+                sessions[-1],
+                backtest_dir,
+                f"val_{strategy_id}_random",
+                config_path,
+                {},
+                strategies=[strategy_id],
+                picker=gates.picker(seed, cache),
+                in_memory=True,
+                market_loaded=True,
+            )
+            returns.append(result["return_pct"])
+    finally:
+        reader.release_memory(market["db_path"])
+    return returns
+
+
+def _rounded(value):
+    return round(value, _DECIMALS) if isinstance(value, float) else value

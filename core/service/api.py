@@ -3,7 +3,7 @@ daily job (the pass lock, and the market file's seal, read only). From the
 market file it also reads, read only, the Nifty index closes and the holidays.
 
 Every function takes data_dir (the folder that holds accounts.db) first, opens
-the file with layout 3, closes it before returning, and returns plain data.
+the file with layout 4, closes it before returning, and returns plain data.
 Errors are ServiceError subclasses: NotFound, Refused and Invalid.
 """
 

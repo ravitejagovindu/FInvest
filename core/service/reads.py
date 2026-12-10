@@ -36,11 +36,11 @@ class Invalid(ServiceError):
 
 @contextmanager
 def connect(data_dir):
-    """The accounts file in data_dir, opened with layout 3 and closed after use."""
+    """The accounts file in data_dir, opened with layout 4 and closed after use."""
     path = Path(data_dir) / "accounts.db"
     if not path.is_file():
         raise NotFound("no_database", f"there is no accounts database at {path}")
-    with closing(store.open_store(path, layout=3)) as conn:
+    with closing(store.open_store(path, layout=4)) as conn:
         yield conn
 
 
@@ -74,8 +74,15 @@ def _users(conn, strategy_id):
     return users
 
 
+def _strategy_row(row):
+    """A strategy row as a dict, without the validation columns of layout 4."""
+    return {
+        k: v for k, v in row._asdict().items() if k not in store.VALIDATION_COLUMNS
+    }
+
+
 def _strategy_dict(conn, row):
-    result = row._asdict()
+    result = _strategy_row(row)
     result["settings_changed"] = _settings_changed(row)
     result["accounts_using"] = [
         {
@@ -232,7 +239,7 @@ def strategies(data_dir):
     with connect(data_dir) as conn:
         result = []
         for row in store.strategies(conn):
-            item = row._asdict()
+            item = _strategy_row(row)
             item["settings_changed"] = _settings_changed(row)
             item["accounts_using"] = len(_users(conn, row.strategy_id))
             result.append(item)

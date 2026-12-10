@@ -3,10 +3,12 @@
 python -m scripts.strategy_status --data-dir <folder> --strategy <id>
     [--backtest <status>] [--paper <status>]
 
-Opens the accounts file with layout 3, saves the strategy's row from its
+Opens the accounts file with layout 4, saves the strategy's row from its
 description, then sets the statuses given (Not started, Testing or Approved).
-Prints the row. Exit 0, 1 for a refused value or unknown strategy, 2 if it
-cannot start.
+A backtest status of Approved is refused unless the row's latest validation
+Passed for its current settings (validated_version equals current_version).
+Prints the row. Exit 0, 1 for a refused value, a refused approval or an unknown
+strategy, 2 if it cannot start.
 """
 
 import argparse
@@ -21,6 +23,21 @@ from scripts import strategies_info
 
 def log(text):
     print(text, flush=True)
+
+
+def approval_refusal(row):
+    """Why the backtest status cannot be Approved for the row, or None."""
+    if row.validation_verdict is None:
+        return f"{row.strategy_id} has no validation result; run a validation first"
+    if row.validation_verdict != "Passed":
+        return f"{row.strategy_id}'s latest validation is {row.validation_verdict}"
+    if row.validated_version != row.current_version:
+        return (
+            f"{row.strategy_id} passed its validation for older settings "
+            f"({row.validated_version}); the settings are now {row.current_version}. "
+            "Validate again"
+        )
+    return None
 
 
 def main(argv=None):
@@ -46,7 +63,7 @@ def main(argv=None):
         return 2
     info = known[args.strategy]
     try:
-        with closing(store.open_store(data_dir / "accounts.db", layout=3)) as conn:
+        with closing(store.open_store(data_dir / "accounts.db", layout=4)) as conn:
             store.save_strategy(
                 conn,
                 {
@@ -57,6 +74,11 @@ def main(argv=None):
                     "current_version": info["version"],
                 },
             )
+            if args.backtest == "Approved":
+                refusal = approval_refusal(store.strategy(conn, args.strategy))
+                if refusal is not None:
+                    log(f"refused: {refusal}")
+                    return 1
             if args.backtest is not None or args.paper is not None:
                 store.set_strategy_status(
                     conn, args.strategy, backtest=args.backtest, paper=args.paper
