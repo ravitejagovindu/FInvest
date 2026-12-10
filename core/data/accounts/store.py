@@ -5,20 +5,23 @@ fields (details, exit_state, flags, warnings) are text; the caller encodes them.
 Dates are ISO text (YYYY-MM-DD).
 """
 
+import json
 import sqlite3
 from collections import namedtuple
 from datetime import datetime, timedelta, timezone
 from functools import lru_cache
 
-# The layout the backtest uses. Layout 3 (the live accounts file) adds the
-# strategies table.
+# The layout the backtest uses. Layout 3 adds the strategies table; layout 4
+# (the live accounts file) adds the validation columns to it.
 LAYOUT_VERSION = 2
 LAYOUT_STRATEGIES = 3
+LAYOUT_VALIDATION = 4
 
 # Live accounts cannot be created until live is built.
 LIVE_ENABLED = False
 
 STRATEGY_STATUSES = ("Not started", "Testing", "Approved")
+VALIDATION_VERDICTS = ("Passed", "Not passed")
 
 _LAYOUT = (
     """CREATE TABLE IF NOT EXISTS schema_version (
@@ -174,6 +177,25 @@ _STRATEGIES_TABLE = """CREATE TABLE IF NOT EXISTS strategies (
     updated TEXT NOT NULL
 )"""
 
+# Layout 4: the latest validation of a strategy, all empty until one is saved.
+_VALIDATION_COLUMNS = (
+    ("validated_version", "TEXT"),
+    (
+        "validation_verdict",
+        "TEXT CHECK (validation_verdict IN ('Passed', 'Not passed'))",
+    ),
+    ("validated_at", "TEXT"),
+    ("validation_figures", "TEXT"),
+)
+VALIDATION_COLUMNS = tuple(name for name, _ in _VALIDATION_COLUMNS)
+
+# The upgrades open_store makes, as (layout in the file, layout asked for).
+_UPGRADES = {
+    (LAYOUT_VERSION, LAYOUT_STRATEGIES),
+    (LAYOUT_VERSION, LAYOUT_VALIDATION),
+    (LAYOUT_STRATEGIES, LAYOUT_VALIDATION),
+}
+
 _CHANGE_KEYS = (
     "tickets",
     "fills",
@@ -199,13 +221,14 @@ def open_store(path, layout=LAYOUT_VERSION):
     """Open the accounts database at path (or ':memory:') and return it.
 
     A file is put in write-ahead mode, so other connections can read while a
-    day is being saved. The layout (2, or 3 with the strategies table) is
-    created if missing. The layout number in the file must equal the one asked
-    for, except that a file at 2 opened with layout=3 is upgraded to 3, unless
-    it holds a backtest account (RuntimeError). A lock is waited for up to 30
-    seconds.
+    day is being saved. The layout (2, 3 with the strategies table, or 4 with
+    its validation columns) is created if missing. The layout number in the
+    file must equal the one asked for, except that a file is upgraded in one
+    transaction from 2 to 3, from 2 to 4 (through 3), and from 3 to 4. A file at
+    2 is not upgraded if it holds a backtest account (RuntimeError). A lock is
+    waited for up to 30 seconds.
     """
-    if layout not in (LAYOUT_VERSION, LAYOUT_STRATEGIES):
+    if layout not in (LAYOUT_VERSION, LAYOUT_STRATEGIES, LAYOUT_VALIDATION):
         raise ValueError(f"unknown accounts layout {layout!r}")
     conn = sqlite3.connect(str(path), isolation_level=None, timeout=30)
     try:
@@ -231,20 +254,23 @@ def _create_layout(conn, layout):
         version = conn.execute("SELECT version FROM schema_version").fetchone()
         found = None if version is None else version.version
     if found is not None and found != layout:
-        if not (found == LAYOUT_VERSION and layout == LAYOUT_STRATEGIES):
+        if (found, layout) not in _UPGRADES:
             raise RuntimeError(f"accounts layout version {found}, expected {layout}")
         backtest = conn.execute(
             "SELECT account_id FROM accounts WHERE mode = 'backtest' LIMIT 1"
         ).fetchone()
-        if backtest is not None:
+        if found == LAYOUT_VERSION and backtest is not None:
             raise RuntimeError(
-                "cannot upgrade accounts layout 2 to 3: the file holds a "
+                f"cannot upgrade accounts layout 2 to {layout}: the file holds a "
                 f"backtest account ({backtest.account_id})"
             )
     for statement in _LAYOUT:
         conn.execute(statement)
-    if layout == LAYOUT_STRATEGIES:
+    if layout >= LAYOUT_STRATEGIES:
         conn.execute(_STRATEGIES_TABLE)
+    if layout == LAYOUT_VALIDATION and found != LAYOUT_VALIDATION:
+        for name, kind in _VALIDATION_COLUMNS:
+            conn.execute(f"ALTER TABLE strategies ADD COLUMN {name} {kind}")
     if found is None:
         conn.execute("INSERT INTO schema_version (version) VALUES (?)", (layout,))
     elif found != layout:
@@ -468,7 +494,7 @@ def delete_account(conn, account_id):
 
 
 def strategies(conn):
-    """Every strategy row (layout 3), by strategy_id."""
+    """Every strategy row (layout 3 or 4), by strategy_id."""
     return conn.execute("SELECT * FROM strategies ORDER BY strategy_id").fetchall()
 
 
@@ -562,6 +588,38 @@ def refresh_strategy_version(conn, strategy_id, version):
             "UPDATE strategies SET current_version = :version, updated = :updated "
             "WHERE strategy_id = :strategy_id AND current_version != :version",
             {"version": version, "updated": _stamp(), "strategy_id": strategy_id},
+        )
+
+    _in_transaction(conn, work)
+
+
+def save_validation(conn, strategy_id, version, verdict, figures):
+    """Record a strategy's latest validation (layout 4).
+
+    Writes validated_version, validation_verdict (Passed or Not passed),
+    validated_at (India time, to the second) and validation_figures (figures as
+    JSON text). Never changes a status or approved_version. An unknown strategy
+    or another verdict raises ValueError.
+    """
+    if verdict not in VALIDATION_VERDICTS:
+        raise ValueError(f"verdict {verdict!r} is not one of {list(VALIDATION_VERDICTS)}")
+    values = {
+        "strategy_id": strategy_id,
+        "version": version,
+        "verdict": verdict,
+        "at": _stamp(),
+        "figures": json.dumps(figures),
+    }
+
+    def work(conn):
+        if strategy(conn, strategy_id) is None:
+            raise ValueError(f"no such strategy {strategy_id!r}")
+        conn.execute(
+            "UPDATE strategies SET validated_version = :version, "
+            "validation_verdict = :verdict, validated_at = :at, "
+            "validation_figures = :figures, updated = :at "
+            "WHERE strategy_id = :strategy_id",
+            values,
         )
 
     _in_transaction(conn, work)
