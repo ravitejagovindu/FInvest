@@ -58,6 +58,7 @@ import com.finvest.app.ui.theme.FTheme
 import com.finvest.app.ui.theme.FType
 import com.finvest.app.util.CostFields
 import com.finvest.app.util.Format
+import com.finvest.app.util.StrategyWords
 import kotlinx.coroutines.launch
 
 /** New account: Basics, Risk limits, Costs (pre-filled from GET /cost-defaults), Strategy, then Review and Create. */
@@ -75,7 +76,8 @@ fun NewAccountScreen(vm: AppViewModel, onBack: () -> Unit, onCreated: () -> Unit
     var hold by rememberSaveable { mutableStateOf("12") }
     var total by rememberSaveable { mutableStateOf("15") }
     var sector by rememberSaveable { mutableStateOf("15") }
-    val approved = data.strategies.filter { it.backtestStatus == "Approved" }
+    // Inactive strategies are not listed (phase 13).
+    val approved = StrategyWords.usable(data.strategies)
     var strategyId by rememberSaveable { mutableStateOf<String?>(null) }
     val chosen = approved.firstOrNull { it.strategyId == strategyId } ?: approved.firstOrNull()
     var busy by rememberSaveable { mutableStateOf(false) }

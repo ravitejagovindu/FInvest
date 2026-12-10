@@ -1,15 +1,18 @@
-"""The backend for the Android app: 24 APIs, all data through core.service.api.
+"""The backend for the Android app: 28 APIs, all data through core.service.api.
 
 Every API except POST /register, POST /login and POST /reset-password needs
 the header Authorization: Bearer <token>; a missing or unknown token gets 401.
 POST /jobs/run and POST /accounts/{id}/catch-up also start one script,
-scripts.run_pass, in the background.
+scripts.run_pass, in the background. POST /strategies/refresh runs
+scripts.register_strategies and waits for it; POST /strategies/{id}/validate
+starts a validation (core.backtesting.validation) in the background.
 """
 
 import logging
 import os
 import subprocess
 import sys
+import threading
 from pathlib import Path
 from typing import Dict, NamedTuple, Optional
 
@@ -26,8 +29,14 @@ from . import computed, settings as settings_module
 SETTINGS = settings_module.load()  # refuses to start on a bad setting
 DATA_DIR = SETTINGS.data_dir
 
+BACKTEST_DIR = SETTINGS.backtest_dir
+
 REPO_ROOT = Path(__file__).resolve().parent.parent
 PASS_LOG = "pass.log"  # in the data folder's logs
+VALIDATION_LOG = "validation.log"  # in the data folder's logs
+REFRESH_SECONDS = 60  # the longest a refresh waits for the register step
+
+_refreshing = threading.Lock()  # one refresh at a time
 
 log = logging.getLogger("backend")
 
@@ -277,7 +286,16 @@ def _start_pass(account_id=None):
     """Start scripts.run_pass detached, its output appended to logs/pass.log.
     With account_id, the pass catches up that account only."""
     data_dir = Path(DATA_DIR).resolve()
-    logs = data_dir / "logs"
+    command = [sys.executable, "-m", "scripts.run_pass", "--data-dir", str(data_dir)]
+    if account_id is not None:
+        command += ["--account", account_id]
+    _start_detached(command, PASS_LOG)
+
+
+def _start_detached(command, log_name):
+    """Start a command detached (same Python, the repo root as working folder),
+    its output appended to the data folder's logs/<log_name>."""
+    logs = Path(DATA_DIR).resolve() / "logs"
     logs.mkdir(parents=True, exist_ok=True)
     options = {}
     if os.name == "nt":
@@ -286,10 +304,7 @@ def _start_pass(account_id=None):
         )
     else:
         options["start_new_session"] = True
-    command = [sys.executable, "-m", "scripts.run_pass", "--data-dir", str(data_dir)]
-    if account_id is not None:
-        command += ["--account", account_id]
-    with open(logs / PASS_LOG, "ab") as output:
+    with open(logs / log_name, "ab") as output:
         subprocess.Popen(
             command,
             cwd=REPO_ROOT,
@@ -319,3 +334,87 @@ def catch_up(account_id: str, user: dict = Depends(current_user)):
 @app.post("/jobs/clear-stuck")
 def clear_stuck(user: dict = Depends(current_user)):
     return door.clear_stuck_run(DATA_DIR, user)
+
+
+# Strategy actions
+
+
+@app.post("/strategies/refresh")
+def refresh_strategies(user: dict = Depends(current_user)):
+    """Run the register step (scripts.register_strategies) and wait for it, at
+    most REFRESH_SECONDS; then the strategies as GET /strategies. 409 while
+    another refresh runs."""
+    if not _refreshing.acquire(blocking=False):
+        return _error(409, "refresh_running", "a refresh is already running")
+    try:
+        command = [
+            sys.executable, "-m", "scripts.register_strategies",
+            "--data-dir", str(Path(DATA_DIR).resolve()),
+        ]
+        try:
+            done = subprocess.run(
+                command,
+                cwd=REPO_ROOT,
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                env={**os.environ, "PYTHONIOENCODING": "utf-8"},
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=REFRESH_SECONDS,
+            )
+        except subprocess.TimeoutExpired:
+            return _error(
+                504, "refresh_timeout",
+                f"the strategy refresh did not finish in {REFRESH_SECONDS} seconds",
+            )
+        if done.returncode != 0:
+            lines = [line for line in done.stdout.splitlines() if line.strip()]
+            log.warning("register_strategies exited %s: %s", done.returncode, done.stdout)
+            return _error(
+                500, "refresh_failed",
+                lines[-1] if lines else f"the strategy refresh exited {done.returncode}",
+            )
+    finally:
+        _refreshing.release()
+    return door.strategies(DATA_DIR, user)
+
+
+@app.post("/strategies/{strategy_id}/validate", status_code=202)
+def validate_strategy(strategy_id: str, user: dict = Depends(current_user)):
+    """Owner only: start a validation (backtest and validate) in the background."""
+    door.validation_allowed(DATA_DIR, user, strategy_id)
+    if BACKTEST_DIR is None:
+        return _error(
+            409, "no_backtest_dir",
+            "the backend has no backtest data folder (FINVEST_BACKTEST_DIR is not set)",
+        )
+    _start_detached(
+        [
+            sys.executable, "-m", "core.backtesting.validation",
+            "--strategy", strategy_id,
+            "--backtest-dir", str(Path(BACKTEST_DIR).resolve()),
+            "--live-dir", str(Path(DATA_DIR).resolve()),
+        ],
+        VALIDATION_LOG,
+    )
+    return {"started": True}
+
+
+@app.get("/strategies/{strategy_id}/validation")
+def validation_progress(strategy_id: str, user: dict = Depends(current_user)):
+    return door.validation_progress(DATA_DIR, user, strategy_id)
+
+
+class StrategyStatus(BaseModel):
+    backtest: Optional[str] = None
+    paper: Optional[str] = None
+
+
+@app.post("/strategies/{strategy_id}/status")
+def set_strategy_status(strategy_id: str, body: StrategyStatus,
+                        user: dict = Depends(current_user)):
+    return door.set_status(
+        DATA_DIR, user, strategy_id, backtest=body.backtest, paper=body.paper
+    )

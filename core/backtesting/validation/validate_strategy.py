@@ -6,7 +6,12 @@ the last sealed session. Both run as normal backtests, with this strategy only,
 on their own val accounts; the out-of-sample window also runs against random
 picks in memory. The gates judge the out-of-sample run; the in-sample figures
 are for reference. The result goes to the strategy's row in the live accounts
-file. Nothing here changes a status.
+file.
+
+A run holds the validation lock of the live folder from start to end (one
+validation at a time; it never blocks a sync), writes its progress to
+validation_progress.json there, and at its start sets the strategy's backtest
+status to Testing. It approves nothing.
 """
 
 import shutil
@@ -16,15 +21,18 @@ from pathlib import Path
 from core.config import loader
 from core.data.accounts import store
 from core.data.market import reader
-from scripts import strategies_info
+from core.strategies import registry
 
 from ..backtest_runner import Refused, registered, run_backtest
+from . import progress
 from .gates import api as gates
 
 # The JSON figures keep this many decimals.
 _DECIMALS = 4
 # Read when the market file has no seal: every session counts.
 _FAR_FUTURE = "9999-12-31"
+# The layout the live accounts file is opened with.
+_LIVE_LAYOUT = store.LAYOUT_ACTIVE
 
 
 class CannotStart(Exception):
@@ -38,9 +46,11 @@ def validate_strategy(strategy_id, backtest_dir, live_dir, runs=None, config_pat
     [validation] random_runs. The gates' pass marks come from the same section.
 
     Returns {"strategy_id", "version", "verdict", "figures"}. Raises
-    CannotStart for an unknown strategy, a missing folder or file, a strategy
-    without a row in the live file, no backtest data, or a run the backtest
-    refuses.
+    CannotStart for an unknown strategy, a missing folder or file, a validation
+    already running (the lock is held), a strategy without a row in the live
+    file, no backtest data, or a run the backtest refuses. Once the lock is
+    held, every step is written to the progress file, ending with Finished or
+    Failed.
     """
     strategy = registered().get(strategy_id)
     if strategy is None:
@@ -56,22 +66,42 @@ def validate_strategy(strategy_id, backtest_dir, live_dir, runs=None, config_pat
     if runs < 1:
         raise CannotStart(f"runs must be 1 or more, not {runs}")
     backtest_dir, live_dir = Path(backtest_dir).resolve(), Path(live_dir).resolve()
-    db_path = backtest_dir / "market.db"
-    live_file = live_dir / "accounts.db"
     for folder in (backtest_dir, live_dir):
         if not folder.is_dir():
             raise CannotStart(f"there is no folder {folder}")
+    lock = progress.try_lock(live_dir)
+    if lock is None:
+        raise CannotStart("a validation is already running")
+    with lock:
+        track = progress.Progress(live_dir, strategy_id, runs + 3)
+        try:
+            result = _validate(
+                strategy_id, strategy, backtest_dir, live_dir, runs, marks,
+                live_costs, config_path, track,
+            )
+        except BaseException as error:
+            track.failed(str(error) or type(error).__name__)
+            raise
+        track.finished(result["verdict"])
+        return result
+
+
+def _validate(strategy_id, strategy, backtest_dir, live_dir, runs, marks, live_costs,
+              config_path, track):
+    """The run itself, while holding the lock."""
+    db_path = backtest_dir / "market.db"
+    live_file = live_dir / "accounts.db"
     if not db_path.is_file():
         raise CannotStart(f"there is no backtest data: no market database at {db_path}")
     if not live_file.is_file():
         raise CannotStart(f"there is no accounts file at {live_file}")
     with closing(
-        store.open_store(live_file, layout=store.LAYOUT_USERS, costs=live_costs)
+        store.open_store(live_file, layout=_LIVE_LAYOUT, costs=live_costs)
     ) as conn:
         if store.strategy(conn, strategy_id) is None:
             raise CannotStart(f"the live accounts file has no row for {strategy_id!r}")
 
-    version = strategies_info.describe(strategy)["version"]
+    version = registry.describe(strategy)["version"]
     market = {"db_path": str(db_path), "ref_dir": str(backtest_dir / "reference")}
     last = reader.sealed_through(db_path) or _FAR_FUTURE
     every = reader.sessions(market["db_path"], last)
@@ -81,15 +111,36 @@ def validate_strategy(strategy_id, backtest_dir, live_dir, runs=None, config_pat
     inside = [s for s in every if s <= tuned]
     outside = [s for s in every if s > tuned]
 
+    with closing(
+        store.open_store(live_file, layout=_LIVE_LAYOUT, costs=live_costs)
+    ) as conn:
+        store.set_backtest_testing(conn, strategy_id)
+
+    # The parts counted in the progress: each backtest, each random run, the gates.
+    total = (1 if inside else 0) + ((1 + runs) if outside else 0) + 1
+    done = 0
+    track.step(track.state["step"], done, total)
     try:
         in_figures = None
         if inside:
+            track.step("In-sample backtest", done)
             run = _run_window(strategy_id, "in", inside, backtest_dir, market, config_path)
             in_figures = {g["gate"]: g["figure"] for g in _window_gates(run, marks)}
+            done += 1
         gate_list, beaten, made, reason = [], 0, 0, None
         if outside:
+            track.step("Out-of-sample backtest", done)
             run = _run_window(strategy_id, "out", outside, backtest_dir, market, config_path)
-            randoms = _random_returns(strategy_id, outside, backtest_dir, market, runs, config_path)
+            done += 1
+
+            def each_run(k):
+                track.step(f"Random run {k} of {runs}", done + k - 1)
+
+            randoms = _random_returns(
+                strategy_id, outside, backtest_dir, market, runs, config_path, each_run
+            )
+            done += runs
+            track.step("Checking the gates", done)
             gate_list = [
                 *_window_gates(run, marks),
                 gates.random_baseline.check(run["return_pct"], randoms, marks),
@@ -101,6 +152,7 @@ def validate_strategy(strategy_id, backtest_dir, live_dir, runs=None, config_pat
                     f"the out-of-sample run failed {run['failures']} integrity checks"
                 )
         else:
+            track.step("Checking the gates", done)
             reason = "no out-of-sample years"
     except Refused as error:
         raise CannotStart(f"the backtest refused a run: {error}") from None
@@ -123,7 +175,7 @@ def validate_strategy(strategy_id, backtest_dir, live_dir, runs=None, config_pat
         "reason": reason,
     }
     with closing(
-        store.open_store(live_file, layout=store.LAYOUT_USERS, costs=live_costs)
+        store.open_store(live_file, layout=_LIVE_LAYOUT, costs=live_costs)
     ) as conn:
         store.save_validation(conn, strategy_id, version, verdict, figures)
     return {"strategy_id": strategy_id, "version": version, "verdict": verdict, "figures": figures}
@@ -194,13 +246,18 @@ def _index_return_pct(market, sessions):
     return (last / first - 1) * 100
 
 
-def _random_returns(strategy_id, sessions, backtest_dir, market, runs, config_path):
-    """The returns of the random-pick runs over the window, seeds 1 to runs."""
+def _random_returns(strategy_id, sessions, backtest_dir, market, runs, config_path,
+                    each_run=None):
+    """The returns of the random-pick runs over the window, seeds 1 to runs.
+
+    each_run(k), when given, is called before run k starts."""
     cache = {}
     returns = []
     reader.load_into_memory(market["db_path"], market["ref_dir"], sessions[-1])
     try:
         for seed in range(1, runs + 1):
+            if each_run is not None:
+                each_run(seed)
             result = run_backtest(
                 f"val_{strategy_id}_random",
                 sessions[0],

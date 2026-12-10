@@ -136,9 +136,15 @@ fun BottomDock(tabs: List<DockTab>, selected: Int, onSelect: (Int) -> Unit, modi
     }
 }
 
-/** A page: the back button and title bar, then a scrolling column. */
+/** A page: the back button and title bar (with an optional action on the right), then a scrolling column. */
 @Composable
-fun PageFrame(title: String, onBack: () -> Unit, footer: (@Composable () -> Unit)? = null, content: @Composable ColumnScope.() -> Unit) {
+fun PageFrame(
+    title: String,
+    onBack: () -> Unit,
+    footer: (@Composable () -> Unit)? = null,
+    action: (@Composable () -> Unit)? = null,
+    content: @Composable ColumnScope.() -> Unit,
+) {
     val c = FTheme.colors
     GlowBackground {
         Column(Modifier.fillMaxSize().statusBarsPadding()) {
@@ -148,7 +154,8 @@ fun PageFrame(title: String, onBack: () -> Unit, footer: (@Composable () -> Unit
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 RoundIconButton(FIcons.BACK, "Back", onBack)
-                Text(title, style = FType.sectionTitle, color = c.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(title, style = FType.sectionTitle, color = c.text, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                if (action != null) action()
             }
             Box(Modifier.fillMaxWidth().height(1.dp).background(c.line))
             Column(

@@ -12,7 +12,7 @@ With --account, only that account is processed (its missing loaded days, in
 order); proposals already stored for a day are reused. An unknown, backtest or
 not-active account exits 2.
 
-Each account's fills and sells use its own costs (layout 5); at the start of
+Each account's fills and sells use its own costs (layout 5 on); at the start of
 each pass the cost defaults are refreshed from the config's [costs]. Backtests
 keep the config's costs.
 
@@ -33,11 +33,10 @@ from pathlib import Path
 from core.config import loader
 from core.data.accounts import store
 from core.engine import api as engine
-from core.strategies.momentum_calm import api as momentum_calm
-from scripts import strategies_info
+from core.strategies import registry
 
-# The strategy of each strategy id.
-_STRATEGIES = {momentum_calm.ID: momentum_calm}
+# The strategy of each strategy id (the registry's).
+_STRATEGIES = registry.modules()
 
 FAILURES_FILE = "account_failures.json"
 
@@ -144,7 +143,7 @@ def main(argv=None):
     universe = dict(cfg["universe"])
     failures = Failures(data_dir / FAILURES_FILE)
     with closing(
-        store.open_store(data_dir / "accounts.db", layout=5, costs=settings["costs"])
+        store.open_store(data_dir / "accounts.db", layout=6, costs=settings["costs"])
     ) as conn:
         if args.account is not None:
             refusal = _account_refusal(conn, args.account)
@@ -183,7 +182,7 @@ def run(conn, market, settings, universe, failures=None, only=None):
     store.save_cost_defaults(conn, settings["costs"])
     for sid, strategy in _STRATEGIES.items():
         store.refresh_strategy_version(
-            conn, sid, strategies_info.describe(strategy)["version"]
+            conn, sid, registry.describe(strategy)["version"]
         )
     exit_settings = {sid: strategy.EXIT for sid, strategy in _STRATEGIES.items()}
     loaded = sorted({row.run_date for row in store.job_runs(conn, status="SUCCESS")})

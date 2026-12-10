@@ -1,4 +1,4 @@
-"""One pass: the calendar updater, the ingestor, then the runner if the ingestor exited 0.
+"""One pass: the register step, the calendar updater, the ingestor, then the runner if the ingestor exited 0.
 
 python -m scripts.run_pass --data-dir <live folder> [--config <file>] [--account <id>]
 
@@ -25,6 +25,7 @@ from core.data.accounts import api as accounts_api
 INDIA = timezone(timedelta(hours=5, minutes=30))
 
 # The scripts a pass starts, as `python -m` module names.
+REGISTER = "scripts.register_strategies"
 UPDATER = "scripts.calendar_updater"
 INGESTOR = "scripts.daily_ingestor"
 RUNNER = "scripts.suggestion_runner"
@@ -79,8 +80,15 @@ def _start(module, data_dir, config_path, log, extra=()):
 
 
 def run_pass(data_dir, config_path, log):
-    """One pass, without the lock: the updater, the ingestor, then the runner if
-    the ingestor exited 0."""
+    """One pass, without the lock: the register step (the strategies table made
+    to match the registry), the updater, the ingestor, then the runner if the
+    ingestor exited 0. The register step's and the updater's exit codes are only
+    logged."""
+    try:
+        code = _start(REGISTER, data_dir, config_path, log)
+        log(f"{REGISTER} exited {code}" + ("" if code == 0 else " (the pass goes on)"))
+    except OSError as exc:
+        log(f"cannot start {REGISTER}: {exc}; the pass goes on")
     try:
         code = _start(UPDATER, data_dir, config_path, log)
         log(f"{UPDATER} exited {code}" + ("" if code == 0 else " (the pass goes on)"))

@@ -56,6 +56,7 @@ import com.finvest.app.ui.theme.FTheme
 import com.finvest.app.ui.theme.FType
 import com.finvest.app.util.Figures
 import com.finvest.app.util.Format
+import com.finvest.app.util.StrategyWords
 import kotlinx.coroutines.launch
 
 /** The account page: value hero, View this account, locked limits, strategy, last update, Delete. */
@@ -86,7 +87,7 @@ fun AccountPage(vm: AppViewModel, accountId: String, onBack: () -> Unit, onViewe
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     LiveDot(c.gain)
-                    Text("${statusWord(account.status)} · since ${Format.fullDate(account.startDate)}".uppercase(), style = FType.overline, color = c.heroInk2)
+                    Text("${statusWord(account.status, account.statusReason)} · since ${Format.fullDate(account.startDate)}".uppercase(), style = FType.overline, color = c.heroInk2)
                 }
                 ModeBadge(account.mode, onHero = true)
             }
@@ -105,6 +106,9 @@ fun AccountPage(vm: AppViewModel, accountId: String, onBack: () -> Unit, onViewe
                 HeroStat("Invested", Format.inr(account.invested ?: 0.0), Modifier.weight(1f))
             }
         }
+
+        val inactive = StrategyWords.inactive(account)
+        if (inactive) InactiveAccountBanner()
 
         if (!isCurrent) {
             PrimaryButton("View this account", { vm.switchAccount(account.accountId); onViewed() })
@@ -177,7 +181,7 @@ fun AccountPage(vm: AppViewModel, accountId: String, onBack: () -> Unit, onViewe
                         }
                         if (a.behind) StatusChip("Behind", c.warn)
                     }
-                    AccountJobExtras(a, jobsHolder.running, jobsHolder.busy) { jobsHolder.start { vm.catchUp(a.accountId) } }
+                    AccountJobExtras(a, jobsHolder.running, jobsHolder.busy, catchUp = !inactive) { jobsHolder.start { vm.catchUp(a.accountId) } }
                     if (jobsHolder.watching) {
                         Text(
                             "Refreshing every few seconds until the pass ends.",
@@ -214,10 +218,12 @@ fun AccountPage(vm: AppViewModel, accountId: String, onBack: () -> Unit, onViewe
             }
         }
 
-        val onlyOne = data.accounts.size <= 1
+        // An inactive account may be deleted even when it is the last one.
+        val onlyOne = data.accounts.size <= 1 && !inactive
         DangerButton("Delete this account", { deleting = true }, enabled = !onlyOne)
         Text(
-            "Settings are locked once created. The last remaining account can’t be deleted.",
+            if (inactive) "Settings are locked once created. An inactive account can be deleted even when it is the last one."
+            else "Settings are locked once created. The last remaining account can’t be deleted.",
             style = FType.label.copy(fontWeight = FontWeight.Medium), color = c.muted, textAlign = TextAlign.Center,
             modifier = Modifier.fillMaxWidth(),
         )
@@ -226,6 +232,14 @@ fun AccountPage(vm: AppViewModel, accountId: String, onBack: () -> Unit, onViewe
     if (deleting && account != null) {
         DeleteSheet(vm, account, onDismiss = { deleting = false }, onDeleted = { deleting = false; onDeleted() })
     }
+}
+
+/** The loss-coloured banner of an account whose strategy is no longer supported (phase 13). */
+@Composable
+fun InactiveAccountBanner(modifier: Modifier = Modifier) {
+    val lead = StrategyWords.INACTIVE_ACCOUNT_BANNER.substringBefore(". ") + "."
+    val rest = StrategyWords.INACTIVE_ACCOUNT_BANNER.substringAfter(". ")
+    StatusBanner(lead, rest, FTheme.colors.loss, modifier.fillMaxWidth())
 }
 
 /** Delete: type the account name to confirm. */

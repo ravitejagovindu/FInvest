@@ -15,11 +15,13 @@ import com.finvest.app.net.NewAccountRequest
 import com.finvest.app.net.Performance
 import com.finvest.app.net.Position
 import com.finvest.app.net.Started
+import com.finvest.app.net.StatusRequest
 import com.finvest.app.net.StrategyDetail
 import com.finvest.app.net.StrategySummary
 import com.finvest.app.net.Suggestion
 import com.finvest.app.net.User
 import com.finvest.app.net.UserReset
+import com.finvest.app.net.ValidationStatus
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
@@ -146,6 +148,26 @@ class Repository(private val saveCurrent: suspend (String?) -> Unit) {
     }
 
     suspend fun strategy(strategyId: String): Result<StrategyDetail> = call { it.strategy(strategyId) }
+
+    /** POST /strategies/refresh: the server registers the strategies; the list is kept for every screen. */
+    suspend fun refreshStrategies(): Result<List<StrategySummary>> {
+        val result = call { it.refreshStrategies() }
+        result.onSuccess { list -> _data.update { it.copy(strategies = list) } }
+        return result
+    }
+
+    /** POST /strategies/{id}/validate (owner only): starts a backtest and validation. */
+    suspend fun validate(strategyId: String): Result<Started> = call { it.validate(strategyId) }
+
+    /** GET /strategies/{id}/validation (owner only). */
+    suspend fun validation(strategyId: String): Result<ValidationStatus> = call { it.validation(strategyId) }
+
+    /** POST /strategies/{id}/status (owner only); afterwards the lists reload. */
+    suspend fun setStatus(strategyId: String, backtest: String?, paper: String?): Result<StrategyDetail> {
+        val result = call { it.setStatus(strategyId, StatusRequest(backtest, paper)) }
+        result.onSuccess { refresh() }
+        return result
+    }
 
     /** POST /accounts; on success the new account becomes the current one. */
     suspend fun createAccount(body: NewAccountRequest): Result<Account> {

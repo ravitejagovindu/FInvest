@@ -13,11 +13,16 @@ from functools import lru_cache
 
 # The layout the backtest uses. Layout 3 adds the strategies table; layout 4
 # adds the validation columns to it; layout 5 (the live accounts file) adds the
-# users, their sessions, each account's owner and costs, and the cost defaults.
+# users, their sessions, each account's owner and costs, and the cost defaults;
+# layout 6 (live) adds a strategy's active flag and an account's status reason.
 LAYOUT_VERSION = 2
 LAYOUT_STRATEGIES = 3
 LAYOUT_VALIDATION = 4
 LAYOUT_USERS = 5
+LAYOUT_ACTIVE = 6
+
+# The status reason of an account paused because its strategy left the registry.
+REASON_STRATEGY_INACTIVE = "strategy_inactive"
 
 # The eight trading-cost keys, as in the config's [costs] section.
 COST_KEYS = (
@@ -232,7 +237,15 @@ _ACCOUNT_USER_COLUMNS = (
     ("costs", "TEXT"),
 )
 
-_LAYOUTS = (LAYOUT_VERSION, LAYOUT_STRATEGIES, LAYOUT_VALIDATION, LAYOUT_USERS)
+# Layout 6: whether a strategy is in the registry, and why an account is paused.
+_STRATEGY_ACTIVE_COLUMN = (
+    "active", "INTEGER NOT NULL DEFAULT 1 CHECK (active IN (0, 1))"
+)
+_ACCOUNT_REASON_COLUMN = ("status_reason", "TEXT")
+
+_LAYOUTS = (
+    LAYOUT_VERSION, LAYOUT_STRATEGIES, LAYOUT_VALIDATION, LAYOUT_USERS, LAYOUT_ACTIVE
+)
 
 # The upgrades open_store makes, as (layout in the file, layout asked for).
 _UPGRADES = {
@@ -268,7 +281,8 @@ def open_store(path, layout=LAYOUT_VERSION, costs=None):
 
     A file is put in write-ahead mode, so other connections can read while a
     day is being saved. The layout (2, 3 with the strategies table, 4 with its
-    validation columns, or 5 with the users) is created if missing. The layout
+    validation columns, 5 with the users, or 6 with a strategy's active flag
+    and an account's status reason) is created if missing. The layout
     number in the file must equal the one asked for, except that a file is
     upgraded in one transaction to a higher layout from 3 on (2 to 3, 2 to 4,
     3 to 4, and so on, through the layouts between). A file at 2 is not
@@ -279,6 +293,7 @@ def open_store(path, layout=LAYOUT_VERSION, costs=None):
     returns them) is needed only when layout 5 is created or reached by an
     upgrade: it fills every existing account's costs and the cost defaults.
     Without it that open raises RuntimeError. Upgrading leaves user_id null.
+    Upgrading to 6 makes every strategy active and leaves status_reason null.
     """
     if layout not in _LAYOUTS:
         raise ValueError(f"unknown accounts layout {layout!r}")
@@ -342,15 +357,17 @@ def _create_layout(conn, layout, costs=None):
                 f"cannot upgrade accounts layout 2 to {layout}: the file holds a "
                 f"backtest account ({backtest.account_id})"
             )
-    below = found is None or found < layout  # the file is new or is upgraded
+    def reaches(step):  # the file is new or is upgraded through layout step
+        return layout >= step and (found is None or found < step)
+
     for statement in _LAYOUT:
         conn.execute(statement)
     if layout >= LAYOUT_STRATEGIES:
         conn.execute(_STRATEGIES_TABLE)
-    if layout >= LAYOUT_VALIDATION and (found is None or found < LAYOUT_VALIDATION):
+    if reaches(LAYOUT_VALIDATION):
         for name, kind in _VALIDATION_COLUMNS:
             conn.execute(f"ALTER TABLE strategies ADD COLUMN {name} {kind}")
-    if layout >= LAYOUT_USERS and below:
+    if reaches(LAYOUT_USERS):
         if costs is None:
             raise RuntimeError(
                 f"accounts layout {layout} needs the config's costs to be created "
@@ -366,6 +383,9 @@ def _create_layout(conn, layout, costs=None):
         conn.execute(
             "INSERT INTO cost_defaults (costs, updated) VALUES (?, ?)", (text, _stamp())
         )
+    if reaches(LAYOUT_ACTIVE):
+        conn.execute("ALTER TABLE strategies ADD COLUMN %s %s" % _STRATEGY_ACTIVE_COLUMN)
+        conn.execute("ALTER TABLE accounts ADD COLUMN %s %s" % _ACCOUNT_REASON_COLUMN)
     if found is None:
         conn.execute("INSERT INTO schema_version (version) VALUES (?)", (layout,))
     elif found != layout:
@@ -683,6 +703,127 @@ def set_strategy_status(conn, strategy_id, backtest=None, paper=None):
         )
 
     _in_transaction(conn, work)
+
+
+def approval_refusal(row):
+    """Why a strategy row's backtest status cannot be set to Approved, or None.
+
+    The shared approval check (the status script and the door): Approved needs
+    the row's latest validation to have Passed for its current settings
+    (validated_version equals current_version).
+    """
+    if row.validation_verdict is None:
+        return f"{row.strategy_id} has no validation result; run a validation first"
+    if row.validation_verdict != "Passed":
+        return f"{row.strategy_id}'s latest validation is {row.validation_verdict}"
+    if row.validated_version != row.current_version:
+        return (
+            f"{row.strategy_id} passed its validation for older settings "
+            f"({row.validated_version}); the settings are now {row.current_version}. "
+            "Validate again"
+        )
+    return None
+
+
+def set_backtest_testing(conn, strategy_id):
+    """Set a strategy's backtest status to Testing, as a validation run does at
+    its start. It approves nothing: approved_version and the paper status stay.
+    An unknown strategy raises ValueError."""
+
+    def work(conn):
+        cursor = conn.execute(
+            "UPDATE strategies SET backtest_status = 'Testing', updated = ? "
+            "WHERE strategy_id = ?",
+            (_stamp(), strategy_id),
+        )
+        if cursor.rowcount != 1:
+            raise ValueError(f"no such strategy {strategy_id!r}")
+
+    _in_transaction(conn, work)
+
+
+def register_strategies(conn, described):
+    """Make the strategies table match the registry (layout 6), in one transaction.
+
+    described is the registry's describe() of every strategy (strategy_id,
+    name, description, frequency, version). A strategy without a row gets one
+    (both statuses Not started, no approved version, no validation, active). A
+    row whose strategy is in the registry gets its name, description,
+    frequency and current version refreshed, and is active. A row whose
+    strategy is not in the registry becomes inactive, and every non-backtest
+    account that follows it is paused with the reason strategy_inactive (an
+    account stays paused when its strategy comes back).
+
+    Returns {"added", "refreshed", "inactive", "paused"}: the strategy ids
+    added, refreshed (with "changed": whether anything changed) and newly
+    marked inactive, and the account ids newly paused.
+    """
+    fields = ("name", "description", "frequency", "current_version")
+    wanted = {}
+    for info in described:
+        wanted[info["strategy_id"]] = {
+            "strategy_id": info["strategy_id"],
+            "name": info["name"],
+            "description": info["description"],
+            "frequency": info["frequency"],
+            "current_version": info["version"],
+        }
+    report = {"added": [], "refreshed": [], "inactive": [], "paused": []}
+
+    def work(conn):
+        stored = {row.strategy_id: row for row in strategies(conn)}
+        now = _stamp()
+        for strategy_id in sorted(wanted):
+            values = wanted[strategy_id]
+            row = stored.get(strategy_id)
+            if row is None:
+                _insert(
+                    conn,
+                    "strategies",
+                    _columns(conn, "strategies"),
+                    {**values, "updated": now, "active": 1},
+                )
+                report["added"].append(strategy_id)
+                continue
+            changed = row.active != 1 or any(
+                getattr(row, name) != values[name] for name in fields
+            )
+            if changed:
+                settings = ", ".join(f"{name} = :{name}" for name in fields)
+                conn.execute(
+                    f"UPDATE strategies SET {settings}, active = 1, "
+                    "updated = :updated WHERE strategy_id = :strategy_id",
+                    {**values, "updated": now},
+                )
+            report["refreshed"].append({"strategy_id": strategy_id, "changed": changed})
+        gone = sorted(set(stored) - set(wanted))
+        for strategy_id in gone:
+            if stored[strategy_id].active != 0:
+                conn.execute(
+                    "UPDATE strategies SET active = 0, updated = ? WHERE strategy_id = ?",
+                    (now, strategy_id),
+                )
+                report["inactive"].append(strategy_id)
+        if gone:
+            marks = ", ".join("?" for _ in gone)
+            followers = conn.execute(
+                "SELECT DISTINCT a.account_id FROM accounts a "
+                "JOIN account_strategies s ON s.account_id = a.account_id "
+                f"WHERE a.mode != 'backtest' AND s.strategy_id IN ({marks}) "
+                "AND (a.status != 'paused' OR a.status_reason IS NOT ?) "
+                "ORDER BY a.account_id",
+                (*gone, REASON_STRATEGY_INACTIVE),
+            ).fetchall()
+            for row in followers:
+                conn.execute(
+                    "UPDATE accounts SET status = 'paused', status_reason = ? "
+                    "WHERE account_id = ?",
+                    (REASON_STRATEGY_INACTIVE, row.account_id),
+                )
+                report["paused"].append(row.account_id)
+
+    _in_transaction(conn, work)
+    return report
 
 
 def refresh_strategy_version(conn, strategy_id, version):

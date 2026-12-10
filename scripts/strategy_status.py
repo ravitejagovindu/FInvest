@@ -5,10 +5,11 @@ python -m scripts.strategy_status --data-dir <folder> --strategy <id>
 python -m scripts.strategy_status --data-dir <folder> --strategy <id>
     --record-validation <file>
 
-Opens the accounts file with layout 5, saves the strategy's row from its
+Opens the accounts file with layout 6, saves the strategy's row from its
 description, then sets the statuses given (Not started, Testing or Approved).
 A backtest status of Approved is refused unless the row's latest validation
-Passed for its current settings (validated_version equals current_version).
+Passed for its current settings (validated_version equals current_version):
+the store's shared approval check, which the door uses too.
 
 --record-validation records a validation done by hand (overridden): the file is
 JSON {"verdict", "validated_at", "figures"}; its shape is checked (figures in
@@ -30,7 +31,7 @@ from pathlib import Path
 
 from core.config import loader
 from core.data.accounts import store
-from scripts import strategies_info
+from core.strategies import registry
 
 
 def log(text):
@@ -40,21 +41,6 @@ def log(text):
 def config_costs():
     """The shared config's [costs] (used only to upgrade the accounts layout)."""
     return dict(loader.load(Path(loader.__file__).with_name("shared.toml"))["costs"])
-
-
-def approval_refusal(row):
-    """Why the backtest status cannot be Approved for the row, or None."""
-    if row.validation_verdict is None:
-        return f"{row.strategy_id} has no validation result; run a validation first"
-    if row.validation_verdict != "Passed":
-        return f"{row.strategy_id}'s latest validation is {row.validation_verdict}"
-    if row.validated_version != row.current_version:
-        return (
-            f"{row.strategy_id} passed its validation for older settings "
-            f"({row.validated_version}); the settings are now {row.current_version}. "
-            "Validate again"
-        )
-    return None
 
 
 _RECORD_KEYS = {"verdict", "validated_at", "figures"}
@@ -179,7 +165,7 @@ def main(argv=None):
     parser.add_argument("--record-validation")
     args = parser.parse_args(argv)
 
-    known = {info["strategy_id"]: info for info in strategies_info.registry()}
+    known = {info["strategy_id"]: info for info in registry.registry()}
     if args.strategy not in known:
         log(f"unknown strategy {args.strategy!r}; known: {sorted(known)}")
         return 1
@@ -204,7 +190,7 @@ def main(argv=None):
     info = known[args.strategy]
     try:
         with closing(
-            store.open_store(data_dir / "accounts.db", layout=5, costs=config_costs)
+            store.open_store(data_dir / "accounts.db", layout=6, costs=config_costs)
         ) as conn:
             store.save_strategy(
                 conn,
@@ -217,7 +203,7 @@ def main(argv=None):
                 },
             )
             if args.backtest == "Approved":
-                refusal = approval_refusal(store.strategy(conn, args.strategy))
+                refusal = store.approval_refusal(store.strategy(conn, args.strategy))
                 if refusal is not None:
                     log(f"refused: {refusal}")
                     return 1

@@ -8,12 +8,18 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavHostController
+import com.finvest.app.net.ApiClient
 import com.finvest.app.ui.AppViewModel
 import com.finvest.app.ui.Routes
 import com.finvest.app.ui.components.FCard
@@ -22,20 +28,56 @@ import com.finvest.app.ui.components.FIcons
 import com.finvest.app.ui.components.FailureCard
 import com.finvest.app.ui.components.Monogram
 import com.finvest.app.ui.components.PageFrame
+import com.finvest.app.ui.components.RoundIconButton
+import com.finvest.app.ui.components.StatusBanner
+import com.finvest.app.ui.components.StatusChip
 import com.finvest.app.ui.components.ValidationIcon
 import com.finvest.app.ui.open
 import com.finvest.app.ui.theme.FTheme
 import com.finvest.app.ui.theme.FType
+import com.finvest.app.util.StrategyWords
+import kotlinx.coroutines.launch
 
-/** Strategies, opened from Profile: the strategy rows; tap one for its strategy page. */
+/**
+ * Strategies, opened from Profile: the strategy rows, inactive ones greyed at the end; tap one for its
+ * strategy page. The refresh icon asks the server to register the strategies, then reloads the list.
+ */
 @Composable
 fun StrategiesPage(vm: AppViewModel, nav: NavHostController) {
     val c = FTheme.colors
     val data by vm.data.collectAsStateWithLifecycle()
-    PageFrame("Strategies", onBack = { nav.popBackStack() }) {
+    val scope = rememberCoroutineScope()
+    var refreshing by remember { mutableStateOf(false) }
+    var problem by remember { mutableStateOf<String?>(null) }
+    PageFrame(
+        "Strategies",
+        onBack = { nav.popBackStack() },
+        action = {
+            RoundIconButton(
+                FIcons.REFRESH,
+                if (refreshing) "Refreshing the strategies" else "Refresh the strategies",
+                {
+                    if (!refreshing) {
+                        refreshing = true
+                        problem = null
+                        scope.launch {
+                            vm.refreshStrategies().onFailure { problem = ApiClient.failureOf(it).message }
+                            refreshing = false
+                        }
+                    }
+                },
+                tint = c.accent,
+                dimmed = refreshing,
+            )
+        },
+    ) {
         data.failure?.let { FailureCard(it.message, it.network, vm::refresh) }
-        data.strategies.forEach { s ->
-            FCard(Modifier.fillMaxWidth(), onClick = { nav.open(Routes.strategy(s.strategyId)) }, padding = 0.dp) {
+        problem?.let { StatusBanner("Not refreshed.", it, c.loss, Modifier.fillMaxWidth()) }
+        if (refreshing) {
+            Text("Refreshing the strategies…", style = FType.label.copy(fontWeight = FontWeight.Medium), color = c.muted, modifier = Modifier.padding(horizontal = 4.dp))
+        }
+        StrategyWords.ordered(data.strategies).forEach { s ->
+            FCard(Modifier.fillMaxWidth().alpha(if (s.active) 1f else 0.55f), onClick = { nav.open(Routes.strategy(s.strategyId)) }, padding = 0.dp) {
                 Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     Monogram(s.name.split(' ').filter { it.isNotEmpty() }.joinToString("") { it.take(1) }.take(2).uppercase())
                     Column(Modifier.weight(1f)) {
@@ -45,7 +87,11 @@ fun StrategiesPage(vm: AppViewModel, nav: NavHostController) {
                             style = FType.label.copy(fontWeight = FontWeight.Medium), color = c.muted,
                         )
                     }
-                    ValidationIcon(s.validation)
+                    if (s.active) {
+                        ValidationIcon(s.validation)
+                    } else {
+                        StatusChip(StrategyWords.INACTIVE, c.muted)
+                    }
                     FIcon(FIcons.NEXT, c.muted, 18.dp)
                 }
             }

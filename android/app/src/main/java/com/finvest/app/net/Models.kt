@@ -21,6 +21,8 @@ data class Account(
     @SerialName("name") val name: String,
     @SerialName("mode") val mode: String,
     @SerialName("status") val status: String,
+    /** Why the account is paused: strategy_inactive when its strategy is no longer supported (phase 13). */
+    @SerialName("status_reason") val statusReason: String? = null,
     @SerialName("start_date") val startDate: String,
     @SerialName("start_capital") val startCapital: Double,
     @SerialName("risk_per_trade_pct") val riskPerTradePct: Double,
@@ -190,6 +192,8 @@ data class StrategySummary(
     @SerialName("approved_version") val approvedVersion: String?,
     @SerialName("current_version") val currentVersion: String,
     @SerialName("updated") val updated: String,
+    /** False when the strategy is no longer in the code (phase 13). */
+    @SerialName("active") val active: Boolean = true,
     @SerialName("settings_changed") val settingsChanged: Boolean,
     @SerialName("validation") val validation: Validation? = null,
     @SerialName("accounts_using") val accountsUsing: Int,
@@ -218,6 +222,8 @@ data class StrategyDetail(
     @SerialName("approved_version") val approvedVersion: String?,
     @SerialName("current_version") val currentVersion: String?,
     @SerialName("updated") val updated: String?,
+    /** False when the strategy is no longer in the code (phase 13). */
+    @SerialName("active") val active: Boolean = true,
     @SerialName("settings_changed") val settingsChanged: Boolean,
     @SerialName("validation") val validation: Validation? = null,
     @SerialName("accounts_using") val accountsUsing: List<StrategyUser>,
@@ -407,6 +413,36 @@ data class ResetPasswordRequest(
     @SerialName("username") val username: String,
     @SerialName("recovery_code") val recoveryCode: String,
     @SerialName("new_password") val newPassword: String,
+)
+
+/**
+ * A validation run's progress file (phase 13): step is "Starting", "In-sample backtest",
+ * "Out-of-sample backtest", "Random run k of N", "Checking the gates", "Finished" or "Failed: <reason>";
+ * done and total count the run's parts; outcome is null while it runs, then Passed, Not passed or Failed.
+ */
+@Serializable
+data class ValidationProgress(
+    @SerialName("strategy_id") val strategyId: String?,
+    @SerialName("started") val started: String?,
+    @SerialName("step") val step: String?,
+    @SerialName("done") val done: Int?,
+    @SerialName("total") val total: Int?,
+    @SerialName("finished") val finished: Boolean?,
+    @SerialName("outcome") val outcome: String?,
+)
+
+/** GET /strategies/{id}/validation (owner only): whether a validation runs, and this strategy's progress. */
+@Serializable
+data class ValidationStatus(
+    @SerialName("running") val running: Boolean,
+    @SerialName("progress") val progress: ValidationProgress?,
+)
+
+/** POST /strategies/{id}/status body (owner only): either status, or both. */
+@Serializable
+data class StatusRequest(
+    @SerialName("backtest") val backtest: String? = null,
+    @SerialName("paper") val paper: String? = null,
 )
 
 /** Every error the backend sends: {"code", "message"}. */

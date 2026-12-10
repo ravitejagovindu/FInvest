@@ -43,6 +43,7 @@ import com.finvest.app.ui.theme.FColors
 import com.finvest.app.ui.theme.FTheme
 import com.finvest.app.ui.theme.FType
 import com.finvest.app.util.Format
+import com.finvest.app.util.StrategyWords
 import com.finvest.app.util.SyncWords
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -160,6 +161,7 @@ fun MarketSyncPage(vm: AppViewModel, onBack: () -> Unit) {
     val c = FTheme.colors
     val h = rememberJobs(vm)
     val me by vm.me.collectAsStateWithLifecycle()
+    val data by vm.data.collectAsStateWithLifecycle()
     var confirming by remember { mutableStateOf(false) }
     val jobs = h.jobs
     val running = h.running
@@ -228,7 +230,8 @@ fun MarketSyncPage(vm: AppViewModel, onBack: () -> Unit) {
                     )
                     if (a.behind) StatusChip("Behind", c.warn)
                 }
-                AccountJobExtras(a, running, h.busy) { h.start { vm.catchUp(a.accountId) } }
+                val inactive = StrategyWords.inactive(data.accounts.firstOrNull { it.accountId == a.accountId })
+                AccountJobExtras(a, running, h.busy, catchUp = !inactive) { h.start { vm.catchUp(a.accountId) } }
             }
         }
 
@@ -252,9 +255,12 @@ fun MarketSyncPage(vm: AppViewModel, onBack: () -> Unit) {
 
 fun processedText(a: JobAccount): String = a.processedThrough?.let(Format::shortDate) ?: "no day yet"
 
-/** Under an account line: its last failure in loss colour, and Catch up when it is behind. */
+/**
+ * Under an account line: its last failure in loss colour, and Catch up when it is behind (never for an
+ * inactive account: catchUp false).
+ */
 @Composable
-fun AccountJobExtras(a: JobAccount, running: Boolean, busy: Boolean, onCatchUp: () -> Unit) {
+fun AccountJobExtras(a: JobAccount, running: Boolean, busy: Boolean, catchUp: Boolean = true, onCatchUp: () -> Unit) {
     val c = FTheme.colors
     a.lastFailure?.let { f ->
         val on = f.session?.let { " on ${Format.shortDate(it)}" }.orEmpty()
@@ -265,7 +271,7 @@ fun AccountJobExtras(a: JobAccount, running: Boolean, busy: Boolean, onCatchUp: 
             modifier = Modifier.padding(top = 6.dp),
         )
     }
-    if (a.behind) {
+    if (a.behind && catchUp) {
         SecondaryButton("Catch up", onCatchUp, Modifier.padding(top = 12.dp), enabled = !running && !busy)
     }
 }
