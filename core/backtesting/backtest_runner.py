@@ -248,6 +248,11 @@ def _run_session(
         "max_total_risk_pct": account["max_total_risk_pct"],
         "max_sector_pct": account["max_sector_pct"],
     }
+    # The session's surveillance set (None for a day with no stored list).
+    universe = {
+        **universe,
+        "surveillance": reader.surveillance(market["db_path"], session),
+    }
     for strategy in strategies:
         found = strategy.propose(session, market, universe)
         if picker is not None:

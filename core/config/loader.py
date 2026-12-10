@@ -17,6 +17,7 @@ _ABOVE_ZERO = (float, "above 0", lambda v: v > 0)
 _COUNT = (int, "a whole number of 1 or more", lambda v: v >= 1)
 _COUNT_OR_ZERO = (int, "a whole number of 0 or more", lambda v: v >= 0)
 _NUMBER = (float, "any number", lambda v: True)
+_BOOL = (bool, "true or false", lambda v: True)
 
 
 def _is_time(value):
@@ -59,6 +60,7 @@ _SCHEMA = {
         "adtv_window_days": _COUNT,
         "min_adtv_cr": _ABOVE_ZERO,
         "min_listing_age_trading_days": _COUNT,
+        "exclude_surveillance": _BOOL,
     },
     "engine": {
         "stale_exit_sessions": _COUNT,
@@ -130,6 +132,10 @@ def _check_names(path, found, expected, kind, prefix):
 def _check_value(path, name, value, rule):
     """Return `value` as the rule's type, or raise ConfigError."""
     kind, allowed, in_range = rule
+    if kind is bool:
+        if not isinstance(value, bool):
+            raise ConfigError(f"{path}: {name} must be {allowed}, got {value!r}")
+        return value
     if kind in (str, list):
         if not isinstance(value, kind) or not in_range(value):
             raise ConfigError(
