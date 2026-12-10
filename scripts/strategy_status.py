@@ -8,7 +8,8 @@ python -m scripts.strategy_status --data-dir <folder> --strategy <id>
 Opens the accounts file with layout 5, saves the strategy's row from its
 description, then sets the statuses given (Not started, Testing or Approved).
 A backtest status of Approved is refused unless the row's latest validation
-Passed for its current settings (validated_version equals current_version).
+Passed for its current settings (validated_version equals current_version):
+the store's shared approval check, which the door uses too.
 
 --record-validation records a validation done by hand (overridden): the file is
 JSON {"verdict", "validated_at", "figures"}; its shape is checked (figures in
@@ -40,21 +41,6 @@ def log(text):
 def config_costs():
     """The shared config's [costs] (used only to upgrade the accounts layout)."""
     return dict(loader.load(Path(loader.__file__).with_name("shared.toml"))["costs"])
-
-
-def approval_refusal(row):
-    """Why the backtest status cannot be Approved for the row, or None."""
-    if row.validation_verdict is None:
-        return f"{row.strategy_id} has no validation result; run a validation first"
-    if row.validation_verdict != "Passed":
-        return f"{row.strategy_id}'s latest validation is {row.validation_verdict}"
-    if row.validated_version != row.current_version:
-        return (
-            f"{row.strategy_id} passed its validation for older settings "
-            f"({row.validated_version}); the settings are now {row.current_version}. "
-            "Validate again"
-        )
-    return None
 
 
 _RECORD_KEYS = {"verdict", "validated_at", "figures"}
@@ -217,7 +203,7 @@ def main(argv=None):
                 },
             )
             if args.backtest == "Approved":
-                refusal = approval_refusal(store.strategy(conn, args.strategy))
+                refusal = store.approval_refusal(store.strategy(conn, args.strategy))
                 if refusal is not None:
                     log(f"refused: {refusal}")
                     return 1
