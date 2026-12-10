@@ -27,6 +27,7 @@ data class Account(
     @SerialName("max_positions") val maxPositions: Int,
     @SerialName("max_total_risk_pct") val maxTotalRiskPct: Double,
     @SerialName("max_sector_pct") val maxSectorPct: Double,
+    @SerialName("costs") val costs: Costs? = null,
     @SerialName("strategy_ids") val strategyIds: List<String>,
     @SerialName("open_position_count") val openPositionCount: Int,
     @SerialName("closed_trade_count") val closedTradeCount: Int,
@@ -275,6 +276,7 @@ data class NewAccountRequest(
     @SerialName("max_sector_pct") val maxSectorPct: Double,
     @SerialName("strategy_id") val strategyId: String,
     @SerialName("start_date") val startDate: String? = null,
+    @SerialName("costs") val costs: Costs? = null,
 )
 
 /** One job_runs row in GET /jobs and in POST /jobs/clear-stuck. */
@@ -323,7 +325,92 @@ data class Started(
     @SerialName("started") val started: Boolean,
 )
 
-/** Every error the backend sends: {"code", "message"}. */@Serializable
+/** An account's trading costs (the config's eight [costs] keys): GET /cost-defaults, in an account, and in POST /accounts. */
+@Serializable
+data class Costs(
+    @SerialName("stt_buy_pct") val sttBuyPct: Double,
+    @SerialName("stt_sell_pct") val sttSellPct: Double,
+    @SerialName("stamp_duty_buy_pct") val stampDutyBuyPct: Double,
+    @SerialName("exchange_txn_pct") val exchangeTxnPct: Double,
+    @SerialName("sebi_fee_pct") val sebiFeePct: Double,
+    @SerialName("gst_pct") val gstPct: Double,
+    @SerialName("dp_charge_per_sell_inr") val dpChargePerSellInr: Double,
+    @SerialName("brokerage_per_order_inr") val brokeragePerOrderInr: Double,
+)
+
+/** The signed-in user: GET /me, and in the sign-in answers. role is owner or user. */
+@Serializable
+data class User(
+    @SerialName("user_id") val userId: Int,
+    @SerialName("username") val username: String,
+    @SerialName("display_name") val displayName: String,
+    @SerialName("role") val role: String,
+    @SerialName("created") val created: String? = null,
+) {
+    val isOwner: Boolean get() = role == "owner"
+}
+
+/** POST /register (with the recovery code, shown once) and POST /login (no code). */
+@Serializable
+data class SignedIn(
+    @SerialName("user") val user: User,
+    @SerialName("token") val token: String,
+    @SerialName("recovery_code") val recoveryCode: String? = null,
+)
+
+/** POST /reset-password: the user and a new recovery code (the used one no longer works). */
+@Serializable
+data class PasswordReset(
+    @SerialName("user") val user: User,
+    @SerialName("recovery_code") val recoveryCode: String,
+)
+
+/** POST /users/{username}/reset (owner only): the new password and recovery code, shown once. */
+@Serializable
+data class UserReset(
+    @SerialName("username") val username: String,
+    @SerialName("password") val password: String,
+    @SerialName("recovery_code") val recoveryCode: String,
+)
+
+/** POST /logout. */
+@Serializable
+data class LoggedOut(
+    @SerialName("logged_out") val loggedOut: Boolean,
+)
+
+/** POST /register body. */
+@Serializable
+data class RegisterRequest(
+    @SerialName("username") val username: String,
+    @SerialName("display_name") val displayName: String,
+    @SerialName("password") val password: String,
+)
+
+/** POST /login body. */
+@Serializable
+data class LoginRequest(
+    @SerialName("username") val username: String,
+    @SerialName("password") val password: String,
+)
+
+/** POST /change-password body. */
+@Serializable
+data class ChangePasswordRequest(
+    @SerialName("old_password") val oldPassword: String,
+    @SerialName("new_password") val newPassword: String,
+)
+
+/** POST /reset-password body. */
+@Serializable
+data class ResetPasswordRequest(
+    @SerialName("username") val username: String,
+    @SerialName("recovery_code") val recoveryCode: String,
+    @SerialName("new_password") val newPassword: String,
+)
+
+/** Every error the backend sends: {"code", "message"}. */
+@Serializable
 data class ApiErrorBody(
     @SerialName("code") val code: String,
     @SerialName("message") val message: String,

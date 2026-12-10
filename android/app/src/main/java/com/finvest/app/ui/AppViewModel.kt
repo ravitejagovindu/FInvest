@@ -8,19 +8,29 @@ import com.finvest.app.data.Repository
 import com.finvest.app.net.Account
 import com.finvest.app.net.ApiClient
 import com.finvest.app.net.ConnectionSettings
+import com.finvest.app.net.Costs
+import com.finvest.app.net.FinvestApi
 import com.finvest.app.net.JobRun
 import com.finvest.app.net.Jobs
+import com.finvest.app.net.LoginRequest
 import com.finvest.app.net.NewAccountRequest
+import com.finvest.app.net.PasswordReset
 import com.finvest.app.net.PhoneSettings
 import com.finvest.app.net.Position
+import com.finvest.app.net.RegisterRequest
+import com.finvest.app.net.ResetPasswordRequest
+import com.finvest.app.net.SignedIn
 import com.finvest.app.net.Started
 import com.finvest.app.net.StrategyDetail
+import com.finvest.app.net.User
+import com.finvest.app.net.UserReset
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 
-/** Holds the phone settings and the repository for every screen. */
+/** Holds the phone settings, the signed-in user and the repository for every screen. */
 class AppViewModel(app: Application) : AndroidViewModel(app) {
     private val settingsStore = ConnectionSettings(app)
     private val repository = Repository { id -> settingsStore.saveAccount(id) }
@@ -29,19 +39,32 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /** Null until the stored settings have been read. */
     val settings: StateFlow<PhoneSettings?> = _settings.asStateFlow()
 
+    private val _me = MutableStateFlow<User?>(null)
+    /** The signed-in user from GET /me; null until it has loaded (owner-only parts stay hidden meanwhile). */
+    val me: StateFlow<User?> = _me.asStateFlow()
+
     val data: StateFlow<AppData> = repository.data
 
-    private var connectedTo: Pair<String, String>? = null
+    private var connectedTo: Pair<String, String?>? = null
+
+    @Volatile
+    private var token: String? = null
 
     init {
         viewModelScope.launch {
             settingsStore.settings.collect { s ->
                 _settings.value = s
-                val target = s.address to s.key
+                val target = s.address to s.token
                 if (target != connectedTo) {
                     connectedTo = target
-                    repository.connect(ApiClient.create(s.address, s.key), s.currentAccountId)
-                    if (s.address.isNotBlank()) repository.refresh()
+                    token = s.token
+                    _me.value = null
+                    val api = if (s.token == null) null else ApiClient.create(s.address, { token }, ::sessionEnded)
+                    repository.connect(api, s.currentAccountId)
+                    if (s.address.isNotBlank() && s.token != null) {
+                        loadMe()
+                        repository.refresh()
+                    }
                 } else {
                     repository.rememberAccount(s.currentAccountId)
                 }
@@ -49,8 +72,20 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /** The server answered 401 to a signed-in request: forget the token, which returns to the sign-in screen. */
+    private fun sessionEnded() {
+        viewModelScope.launch { settingsStore.saveToken(null) }
+    }
+
+    private suspend fun loadMe() {
+        repository.me().onSuccess { _me.value = it }
+    }
+
     fun refresh() {
-        viewModelScope.launch { repository.refresh() }
+        viewModelScope.launch {
+            if (_me.value == null) loadMe()
+            repository.refresh()
+        }
     }
 
     fun switchAccount(accountId: String) {
@@ -61,12 +96,57 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch { settingsStore.saveTheme(dark) }
     }
 
-    /** Saves the address and key; returns a plain message when the address cannot be used. */
-    fun saveServer(address: String, key: String): String? {
+    /** Saves the address; returns a plain message when it cannot be used. */
+    fun saveServer(address: String): String? {
         if (ApiClient.baseUrl(address) == null) return "Type the address as host and port, for example name:8000."
-        viewModelScope.launch { settingsStore.saveServer(address, key) }
+        viewModelScope.launch { settingsStore.saveServer(address) }
         return null
     }
+
+    // Sign-in. These use the server address without a token.
+
+    private suspend fun <T> open(block: suspend (FinvestApi) -> T): Result<T> {
+        val api = ApiClient.create(_settings.value?.address.orEmpty())
+            ?: return Result.failure(IllegalStateException("No server address is set"))
+        return try {
+            Result.success(block(api))
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    /** POST /login; on success the token is kept and the app opens. */
+    suspend fun login(username: String, password: String): Result<SignedIn> =
+        open { it.login(LoginRequest(username.trim(), password)) }.onSuccess { settingsStore.saveToken(it.token) }
+
+    /** POST /register. The token is kept only by [enter], after the recovery code has been shown. */
+    suspend fun register(username: String, displayName: String, password: String): Result<SignedIn> =
+        open { it.register(RegisterRequest(username.trim(), displayName.trim(), password)) }
+
+    /** POST /reset-password: a new recovery code to show; then the user logs in. */
+    suspend fun resetPassword(username: String, code: String, password: String): Result<PasswordReset> =
+        open { it.resetPassword(ResetPasswordRequest(username.trim(), code.trim(), password)) }
+
+    /** Keep a token after the recovery code has been seen: the app opens. */
+    fun enter(token: String) {
+        viewModelScope.launch { settingsStore.saveToken(token) }
+    }
+
+    /** POST /logout (best effort), then forget the token on the phone. */
+    fun logout() {
+        viewModelScope.launch {
+            repository.logout()
+            settingsStore.saveToken(null)
+        }
+    }
+
+    suspend fun changePassword(old: String, new: String): Result<User> = repository.changePassword(old, new)
+
+    suspend fun resetUser(username: String): Result<UserReset> = repository.resetUser(username.trim())
+
+    suspend fun costDefaults(): Result<Costs> = repository.costDefaults()
 
     suspend fun accountPage(accountId: String): Result<Pair<Account, List<Position>>> = repository.accountPage(accountId)
 

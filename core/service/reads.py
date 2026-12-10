@@ -5,8 +5,12 @@ from contextlib import closing, contextmanager
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
+from core.config import loader
 from core.data.accounts import store
 from core.data.market import reader as market
+
+# The layout the door opens the live accounts file with.
+LAYOUT = 5
 
 _INDIA = timezone(timedelta(hours=5, minutes=30))
 # India time from which today's session counts as due: the ingestor's today_from
@@ -35,13 +39,19 @@ class Invalid(ServiceError):
     """Bad input."""
 
 
+def config_costs():
+    """The config's [costs] values, read only (used only when the accounts file
+    is upgraded to layout 5)."""
+    return dict(loader.load(Path(loader.__file__).with_name("shared.toml"))["costs"])
+
+
 @contextmanager
 def connect(data_dir):
-    """The accounts file in data_dir, opened with layout 4 and closed after use."""
+    """The accounts file in data_dir, opened with LAYOUT and closed after use."""
     path = Path(data_dir) / "accounts.db"
     if not path.is_file():
         raise NotFound("no_database", f"there is no accounts database at {path}")
-    with closing(store.open_store(path, layout=4)) as conn:
+    with closing(store.open_store(path, layout=LAYOUT, costs=config_costs)) as conn:
         yield conn
 
 
@@ -51,10 +61,38 @@ def _count(conn, table, account_id):
     ).fetchone().n
 
 
-def _account_row(conn, account_id):
-    """The stored row of a non-backtest account; NotFound otherwise."""
-    for row in store.accounts(conn):
-        if row.account_id == account_id and row.mode != "backtest":
+def user_row(conn, user):
+    """The stored row of the signed-in user (a dict with user_id, as the door's
+    sign-in functions return it); NotFound(not_signed_in) when there is none."""
+    user_id = user.get("user_id") if isinstance(user, dict) else None
+    row = None if user_id is None else store.user(conn, user_id)
+    if row is None:
+        raise NotFound("not_signed_in", "you are not signed in")
+    return row
+
+
+def owner_only(conn, user):
+    """The user's row when they are the owner; Refused(owner_only) otherwise."""
+    row = user_row(conn, user)
+    if row.role != "owner":
+        raise Refused("owner_only", "only the owner can do this")
+    return row
+
+
+def own_accounts(conn, user):
+    """The user's non-backtest accounts, by id."""
+    user_id = user_row(conn, user).user_id
+    return [
+        row for row in store.accounts(conn)
+        if row.mode != "backtest" and row.user_id == user_id
+    ]
+
+
+def _account_row(conn, account_id, user):
+    """The stored row of one of the user's non-backtest accounts; NotFound
+    otherwise (another user's account is reported as an unknown one)."""
+    for row in own_accounts(conn, user):
+        if row.account_id == account_id:
             return row
     raise NotFound("account_not_found", f"no account {account_id!r}")
 
@@ -63,12 +101,10 @@ def _settings_changed(row):
     return bool(row.approved_version) and row.approved_version != row.current_version
 
 
-def _users(conn, strategy_id):
-    """The non-backtest accounts running a strategy, by account id."""
+def _users(conn, strategy_id, user):
+    """The user's own non-backtest accounts running a strategy, by account id."""
     users = []
-    for account in store.accounts(conn):
-        if account.mode == "backtest":
-            continue
+    for account in own_accounts(conn, user):
         if any(s.strategy_id == strategy_id for s in store.account_strategies(
                 conn, account.account_id)):
             users.append(account)
@@ -105,7 +141,7 @@ def _validation(row):
     }
 
 
-def _strategy_dict(conn, row):
+def _strategy_dict(conn, row, user):
     result = _strategy_row(row)
     result["settings_changed"] = _settings_changed(row)
     result["validation"] = _validation(row)
@@ -116,13 +152,14 @@ def _strategy_dict(conn, row):
             "mode": a.mode,
             "start_date": a.start_date,
         }
-        for a in _users(conn, row.strategy_id)
+        for a in _users(conn, row.strategy_id, user)
     ]
     return result
 
 
-def account_dict(conn, row, with_strategies=False):
-    """An account as list_accounts shows it; get_account adds its strategies."""
+def account_dict(conn, row, user, with_strategies=False):
+    """An account as list_accounts shows it (with its costs); get_account adds
+    its strategies."""
     latest = store.latest_daily(conn, row.account_id)
     links = store.account_strategies(conn, row.account_id)
     result = {
@@ -136,6 +173,7 @@ def account_dict(conn, row, with_strategies=False):
         "max_positions": row.max_positions,
         "max_total_risk_pct": row.max_total_risk_pct,
         "max_sector_pct": row.max_sector_pct,
+        "costs": store.account_costs(row),
         "strategy_ids": [link.strategy_id for link in links],
         "open_position_count": _count(conn, "positions", row.account_id),
         "closed_trade_count": _count(conn, "closed_trades", row.account_id),
@@ -170,28 +208,25 @@ def account_dict(conn, row, with_strategies=False):
                     }
                 )
             else:
-                strategies.append(_strategy_dict(conn, stored))
+                strategies.append(_strategy_dict(conn, stored, user))
         result["strategies"] = strategies
     return result
 
 
-def list_accounts(data_dir):
-    """Every non-backtest account, by id, with its counts and latest daily row."""
+def list_accounts(data_dir, user):
+    """Every non-backtest account of the user, by id, with its counts and
+    latest daily row."""
     with connect(data_dir) as conn:
-        return [
-            account_dict(conn, row)
-            for row in store.accounts(conn)
-            if row.mode != "backtest"
-        ]
+        return [account_dict(conn, row, user) for row in own_accounts(conn, user)]
 
 
-def get_account(data_dir, account_id):
-    """One account as list_accounts shows it, plus its strategies."""
+def get_account(data_dir, user, account_id):
+    """One of the user's accounts as list_accounts shows it, plus its strategies."""
     with connect(data_dir) as conn:
-        return account_dict(conn, _account_row(conn, account_id), True)
+        return account_dict(conn, _account_row(conn, account_id, user), user, True)
 
 
-def daily_values(data_dir, account_id, since=None):
+def daily_values(data_dir, user, account_id, since=None):
     """Every daily row from the date since (inclusive) on, oldest first."""
     if since is not None:
         try:
@@ -199,7 +234,7 @@ def daily_values(data_dir, account_id, since=None):
         except ValueError:
             raise Invalid("bad_date", f"since {since!r} is not a YYYY-MM-DD date")
     with connect(data_dir) as conn:
-        _account_row(conn, account_id)
+        _account_row(conn, account_id, user)
         return [
             {
                 "date": row.date,
@@ -213,10 +248,10 @@ def daily_values(data_dir, account_id, since=None):
         ]
 
 
-def open_positions(data_dir, account_id):
+def open_positions(data_dir, user, account_id):
     """Every open position, by symbol, without the unused pending-exit fields."""
     with connect(data_dir) as conn:
-        _account_row(conn, account_id)
+        _account_row(conn, account_id, user)
         unused = ("pending_exit_shares", "pending_exit_reason")
         return [
             {k: v for k, v in row._asdict().items() if k not in unused}
@@ -224,20 +259,20 @@ def open_positions(data_dir, account_id):
         ]
 
 
-def closed_trades(data_dir, account_id):
+def closed_trades(data_dir, user, account_id):
     """Every closed trade, newest exit first."""
     with connect(data_dir) as conn:
-        _account_row(conn, account_id)
+        _account_row(conn, account_id, user)
         rows = store.history(conn, account_id)["closed_trades"]
         rows.sort(key=lambda r: r.trade_id)
         rows.sort(key=lambda r: r.exit_date, reverse=True)
         return [row._asdict() for row in rows]
 
 
-def suggestions(data_dir, account_id):
+def suggestions(data_dir, user, account_id):
     """Every ticket with its fill, by signal date (newest first) then rank."""
     with connect(data_dir) as conn:
-        _account_row(conn, account_id)
+        _account_row(conn, account_id, user)
         history = store.history(conn, account_id)
         buys = {}
         for fill in history["fills"]:
@@ -260,26 +295,29 @@ def suggestions(data_dir, account_id):
         return result
 
 
-def strategies(data_dir):
-    """Every strategy row, with settings_changed and a count of accounts using it."""
+def strategies(data_dir, user):
+    """Every strategy row, with settings_changed and a count of the user's own
+    accounts using it."""
     with connect(data_dir) as conn:
+        user_row(conn, user)
         result = []
         for row in store.strategies(conn):
             item = _strategy_row(row)
             item["settings_changed"] = _settings_changed(row)
             item["validation"] = _validation(row)
-            item["accounts_using"] = len(_users(conn, row.strategy_id))
+            item["accounts_using"] = len(_users(conn, row.strategy_id, user))
             result.append(item)
         return result
 
 
-def get_strategy(data_dir, strategy_id):
-    """One strategy row, settings_changed, and the accounts using it."""
+def get_strategy(data_dir, user, strategy_id):
+    """One strategy row, settings_changed, and the user's own accounts using it."""
     with connect(data_dir) as conn:
+        user_row(conn, user)
         row = store.strategy(conn, strategy_id)
         if row is None:
             raise NotFound("strategy_not_found", f"no strategy {strategy_id!r}")
-        return _strategy_dict(conn, row)
+        return _strategy_dict(conn, row, user)
 
 
 def _market_path(data_dir):
@@ -344,3 +382,13 @@ def data_status(data_dir):
             },
             "expected_through": _expected_through(data_dir),
         }
+
+
+def cost_defaults(data_dir):
+    """The cost defaults: the eight trading-cost values a new account starts
+    with (refreshed from the config by each pass)."""
+    with connect(data_dir) as conn:
+        found = store.cost_defaults(conn)
+        if found is None:
+            raise NotFound("no_cost_defaults", "there are no cost defaults")
+        return found

@@ -16,6 +16,7 @@ _INR = (float, "0 or more", lambda v: v >= 0)
 _ABOVE_ZERO = (float, "above 0", lambda v: v > 0)
 _COUNT = (int, "a whole number of 1 or more", lambda v: v >= 1)
 _COUNT_OR_ZERO = (int, "a whole number of 0 or more", lambda v: v >= 0)
+_NUMBER = (float, "any number", lambda v: True)
 
 
 def _is_time(value):
@@ -71,6 +72,15 @@ _SCHEMA = {
         "today_from": _TIME,
         "download_pause_seconds": _INR,
         "download_tries": _COUNT,
+    },
+    "validation": {
+        "min_trades": _COUNT,
+        "min_expectancy_inr": _NUMBER,
+        "min_profit_factor": _ABOVE_ZERO,
+        "max_drawdown_pct": _PCT_ABOVE_ZERO,
+        "min_alpha_pct": _NUMBER,
+        "min_random_beaten_pct": _PCT,
+        "random_runs": _COUNT,
     },
 }
 

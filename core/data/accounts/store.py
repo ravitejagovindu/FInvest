@@ -12,10 +12,25 @@ from datetime import datetime, timedelta, timezone
 from functools import lru_cache
 
 # The layout the backtest uses. Layout 3 adds the strategies table; layout 4
-# (the live accounts file) adds the validation columns to it.
+# adds the validation columns to it; layout 5 (the live accounts file) adds the
+# users, their sessions, each account's owner and costs, and the cost defaults.
 LAYOUT_VERSION = 2
 LAYOUT_STRATEGIES = 3
 LAYOUT_VALIDATION = 4
+LAYOUT_USERS = 5
+
+# The eight trading-cost keys, as in the config's [costs] section.
+COST_KEYS = (
+    "stt_buy_pct",
+    "stt_sell_pct",
+    "stamp_duty_buy_pct",
+    "exchange_txn_pct",
+    "sebi_fee_pct",
+    "gst_pct",
+    "dp_charge_per_sell_inr",
+    "brokerage_per_order_inr",
+)
+USER_ROLES = ("owner", "user")
 
 # Live accounts cannot be created until live is built.
 LIVE_ENABLED = False
@@ -189,11 +204,42 @@ _VALIDATION_COLUMNS = (
 )
 VALIDATION_COLUMNS = tuple(name for name, _ in _VALIDATION_COLUMNS)
 
+# Layout 5: users, their sessions, the cost defaults, and two account columns.
+_USERS_LAYOUT = (
+    """CREATE TABLE IF NOT EXISTS users (
+        user_id INTEGER PRIMARY KEY,
+        username TEXT NOT NULL UNIQUE COLLATE NOCASE,
+        display_name TEXT NOT NULL,
+        password_hash TEXT NOT NULL,
+        recovery_hash TEXT NOT NULL,
+        role TEXT NOT NULL CHECK (role IN ('owner', 'user')),
+        created TEXT NOT NULL
+    )""",
+    """CREATE TABLE IF NOT EXISTS sessions (
+        token_hash TEXT NOT NULL PRIMARY KEY,
+        user_id INTEGER NOT NULL REFERENCES users (user_id),
+        created TEXT NOT NULL,
+        last_used TEXT NOT NULL
+    )""",
+    "CREATE INDEX IF NOT EXISTS sessions_by_user ON sessions (user_id)",
+    """CREATE TABLE IF NOT EXISTS cost_defaults (
+        costs TEXT NOT NULL,
+        updated TEXT NOT NULL
+    )""",
+)
+_ACCOUNT_USER_COLUMNS = (
+    ("user_id", "INTEGER REFERENCES users (user_id)"),
+    ("costs", "TEXT"),
+)
+
+_LAYOUTS = (LAYOUT_VERSION, LAYOUT_STRATEGIES, LAYOUT_VALIDATION, LAYOUT_USERS)
+
 # The upgrades open_store makes, as (layout in the file, layout asked for).
 _UPGRADES = {
-    (LAYOUT_VERSION, LAYOUT_STRATEGIES),
-    (LAYOUT_VERSION, LAYOUT_VALIDATION),
-    (LAYOUT_STRATEGIES, LAYOUT_VALIDATION),
+    (found, wanted)
+    for found in _LAYOUTS
+    for wanted in _LAYOUTS
+    if LAYOUT_VERSION <= found < wanted and wanted >= LAYOUT_STRATEGIES
 }
 
 _CHANGE_KEYS = (
@@ -217,18 +263,24 @@ def _record(cursor, row):
     return _record_type(tuple(d[0] for d in cursor.description))._make(row)
 
 
-def open_store(path, layout=LAYOUT_VERSION):
+def open_store(path, layout=LAYOUT_VERSION, costs=None):
     """Open the accounts database at path (or ':memory:') and return it.
 
     A file is put in write-ahead mode, so other connections can read while a
-    day is being saved. The layout (2, 3 with the strategies table, or 4 with
-    its validation columns) is created if missing. The layout number in the
-    file must equal the one asked for, except that a file is upgraded in one
-    transaction from 2 to 3, from 2 to 4 (through 3), and from 3 to 4. A file at
-    2 is not upgraded if it holds a backtest account (RuntimeError). A lock is
-    waited for up to 30 seconds.
+    day is being saved. The layout (2, 3 with the strategies table, 4 with its
+    validation columns, or 5 with the users) is created if missing. The layout
+    number in the file must equal the one asked for, except that a file is
+    upgraded in one transaction to a higher layout from 3 on (2 to 3, 2 to 4,
+    3 to 4, and so on, through the layouts between). A file at 2 is not
+    upgraded if it holds a backtest account (RuntimeError). A lock is waited
+    for up to 30 seconds.
+
+    costs (the eight COST_KEYS, as the config's [costs]; or a function that
+    returns them) is needed only when layout 5 is created or reached by an
+    upgrade: it fills every existing account's costs and the cost defaults.
+    Without it that open raises RuntimeError. Upgrading leaves user_id null.
     """
-    if layout not in (LAYOUT_VERSION, LAYOUT_STRATEGIES, LAYOUT_VALIDATION):
+    if layout not in _LAYOUTS:
         raise ValueError(f"unknown accounts layout {layout!r}")
     conn = sqlite3.connect(str(path), isolation_level=None, timeout=30)
     try:
@@ -236,14 +288,40 @@ def open_store(path, layout=LAYOUT_VERSION):
         conn.execute("PRAGMA foreign_keys = ON")
         if str(path) != ":memory:":
             conn.execute("PRAGMA journal_mode = WAL")
-        _in_transaction(conn, lambda conn: _create_layout(conn, layout))
+        _in_transaction(conn, lambda conn: _create_layout(conn, layout, costs))
     except BaseException:
         conn.close()
         raise
     return conn
 
 
-def _create_layout(conn, layout):
+def costs_json(costs):
+    """The eight cost values as JSON text (sorted keys). Any other key, a missing
+    key, or a value that is not a number of 0 or more raises ValueError."""
+    if not isinstance(costs, dict) and hasattr(costs, "keys"):
+        costs = dict(costs)
+    if not isinstance(costs, dict):
+        raise ValueError("costs must be a mapping of the eight cost keys")
+    unknown = sorted(set(costs) - set(COST_KEYS))
+    missing = [key for key in COST_KEYS if key not in costs]
+    if unknown or missing:
+        raise ValueError(f"costs: unknown keys {unknown}, missing keys {missing}")
+    values = {}
+    for key in COST_KEYS:
+        value = costs[key]
+        if (
+            isinstance(value, bool)
+            or not isinstance(value, (int, float))
+            or value != value
+            or value in (float("inf"), float("-inf"))
+            or value < 0
+        ):
+            raise ValueError(f"costs: {key} must be a number of 0 or more, got {value!r}")
+        values[key] = float(value)
+    return json.dumps(values, sort_keys=True)
+
+
+def _create_layout(conn, layout, costs=None):
     # A file at 2 must not get the strategies table before the version is known.
     row = conn.execute(
         "SELECT name FROM sqlite_master WHERE type = 'table' "
@@ -264,13 +342,30 @@ def _create_layout(conn, layout):
                 f"cannot upgrade accounts layout 2 to {layout}: the file holds a "
                 f"backtest account ({backtest.account_id})"
             )
+    below = found is None or found < layout  # the file is new or is upgraded
     for statement in _LAYOUT:
         conn.execute(statement)
     if layout >= LAYOUT_STRATEGIES:
         conn.execute(_STRATEGIES_TABLE)
-    if layout == LAYOUT_VALIDATION and found != LAYOUT_VALIDATION:
+    if layout >= LAYOUT_VALIDATION and (found is None or found < LAYOUT_VALIDATION):
         for name, kind in _VALIDATION_COLUMNS:
             conn.execute(f"ALTER TABLE strategies ADD COLUMN {name} {kind}")
+    if layout >= LAYOUT_USERS and below:
+        if costs is None:
+            raise RuntimeError(
+                f"accounts layout {layout} needs the config's costs to be created "
+                "or upgraded to"
+            )
+        text = costs_json(costs() if callable(costs) else costs)
+        for statement in _USERS_LAYOUT:
+            conn.execute(statement)
+        for name, kind in _ACCOUNT_USER_COLUMNS:
+            conn.execute(f"ALTER TABLE accounts ADD COLUMN {name} {kind}")
+        conn.execute("UPDATE accounts SET costs = ? WHERE costs IS NULL", (text,))
+        conn.execute("DELETE FROM cost_defaults")
+        conn.execute(
+            "INSERT INTO cost_defaults (costs, updated) VALUES (?, ?)", (text, _stamp())
+        )
     if found is None:
         conn.execute("INSERT INTO schema_version (version) VALUES (?)", (layout,))
     elif found != layout:
@@ -424,13 +519,22 @@ def create_account(
     max_total_risk_pct,
     max_sector_pct,
     status="active",
+    user_id=None,
+    costs=None,
 ):
     """Add an account. An existing account_id raises sqlite3.IntegrityError.
 
-    A live account raises ValueError while LIVE_ENABLED is False.
+    A live account raises ValueError while LIVE_ENABLED is False. user_id (its
+    owner) and costs (the eight COST_KEYS) are layout 5 columns; each is written
+    only when given.
     """
     if mode == "live" and not LIVE_ENABLED:
         raise ValueError("live accounts are not enabled")
+    extra = {}
+    if user_id is not None:
+        extra["user_id"] = user_id
+    if costs is not None:
+        extra["costs"] = costs_json(costs)
     row = {
         "account_id": account_id,
         "name": name,
@@ -442,9 +546,10 @@ def create_account(
         "max_total_risk_pct": max_total_risk_pct,
         "max_sector_pct": max_sector_pct,
         "status": status,
+        **extra,
     }
     _in_transaction(
-        conn, lambda conn: _insert(conn, "accounts", set(row), row)
+        conn, lambda conn: _insert(conn, "accounts", _columns(conn, "accounts"), row)
     )
 
 
@@ -626,6 +731,184 @@ def save_validation(conn, strategy_id, version, verdict, figures, at=None):
         )
 
     _in_transaction(conn, work)
+
+
+# Layout 5: users, sessions and the cost defaults. Passwords, recovery codes
+# and tokens arrive here already hashed; the store never sees them in plain text.
+
+
+def users(conn):
+    """Every user, by user_id."""
+    return conn.execute("SELECT * FROM users ORDER BY user_id").fetchall()
+
+
+def user(conn, user_id):
+    """One user by id, or None."""
+    return conn.execute("SELECT * FROM users WHERE user_id = ?", (user_id,)).fetchone()
+
+
+def user_by_name(conn, username):
+    """One user by username, ignoring case, or None."""
+    return conn.execute(
+        "SELECT * FROM users WHERE username = ? COLLATE NOCASE", (username,)
+    ).fetchone()
+
+
+def register_user(conn, username, display_name, password_hash, recovery_hash):
+    """Add a user and return the row, in one transaction.
+
+    The first user ever becomes owner and is given every account with no
+    user_id; everyone after is user. A username already taken (ignoring case)
+    raises ValueError.
+    """
+    found = []
+
+    def work(conn):
+        if user_by_name(conn, username) is not None:
+            raise ValueError(f"the username {username!r} is taken")
+        first = conn.execute("SELECT COUNT(*) AS n FROM users").fetchone().n == 0
+        cursor = conn.execute(
+            "INSERT INTO users (username, display_name, password_hash, "
+            "recovery_hash, role, created) VALUES (?, ?, ?, ?, ?, ?)",
+            (
+                username,
+                display_name,
+                password_hash,
+                recovery_hash,
+                "owner" if first else "user",
+                _stamp(),
+            ),
+        )
+        user_id = cursor.lastrowid
+        if first:
+            conn.execute(
+                "UPDATE accounts SET user_id = ? WHERE user_id IS NULL", (user_id,)
+            )
+        found.append(user(conn, user_id))
+
+    _in_transaction(conn, work)
+    return found[0]
+
+
+def save_session(conn, token_hash, user_id):
+    """Start a session for a user (the token's hash only)."""
+    now = _stamp()
+    _in_transaction(
+        conn,
+        lambda conn: conn.execute(
+            "INSERT INTO sessions (token_hash, user_id, created, last_used) "
+            "VALUES (?, ?, ?, ?)",
+            (token_hash, user_id, now, now),
+        ),
+    )
+
+
+def session_user(conn, token_hash):
+    """The user of a session, with its last_used set to now; None if there is no
+    such session."""
+    found = []
+
+    def work(conn):
+        row = conn.execute(
+            "SELECT user_id FROM sessions WHERE token_hash = ?", (token_hash,)
+        ).fetchone()
+        if row is None:
+            return
+        conn.execute(
+            "UPDATE sessions SET last_used = ? WHERE token_hash = ?",
+            (_stamp(), token_hash),
+        )
+        found.append(user(conn, row.user_id))
+
+    _in_transaction(conn, work)
+    return found[0] if found else None
+
+
+def delete_session(conn, token_hash):
+    """End one session. True if there was one."""
+    removed = []
+    _in_transaction(
+        conn,
+        lambda conn: removed.append(
+            conn.execute(
+                "DELETE FROM sessions WHERE token_hash = ?", (token_hash,)
+            ).rowcount
+        ),
+    )
+    return removed[0] > 0
+
+
+def sessions(conn, user_id):
+    """A user's sessions, oldest first."""
+    return conn.execute(
+        "SELECT * FROM sessions WHERE user_id = ? ORDER BY created, token_hash",
+        (user_id,),
+    ).fetchall()
+
+
+def set_credentials(conn, user_id, password_hash=None, recovery_hash=None,
+                    keep_session=None):
+    """Change a user's password hash and/or recovery hash, and end every session
+    of the user except keep_session (a token hash), in one transaction. An
+    unknown user raises ValueError."""
+    given = {
+        column: value
+        for column, value in (
+            ("password_hash", password_hash),
+            ("recovery_hash", recovery_hash),
+        )
+        if value is not None
+    }
+    if not given:
+        raise ValueError("no credential given")
+
+    def work(conn):
+        if user(conn, user_id) is None:
+            raise ValueError(f"no such user {user_id!r}")
+        settings = ", ".join(f"{column} = :{column}" for column in given)
+        conn.execute(
+            f"UPDATE users SET {settings} WHERE user_id = :user_id",
+            {**given, "user_id": user_id},
+        )
+        conn.execute(
+            "DELETE FROM sessions WHERE user_id = ? AND token_hash IS NOT ?",
+            (user_id, keep_session),
+        )
+
+    _in_transaction(conn, work)
+
+
+def cost_defaults(conn):
+    """The cost defaults as a dict of the eight COST_KEYS, or None."""
+    row = conn.execute("SELECT costs FROM cost_defaults").fetchone()
+    return None if row is None else json.loads(row.costs)
+
+
+def save_cost_defaults(conn, costs):
+    """Set the cost defaults (the eight COST_KEYS). Unchanged values leave the
+    row, and its updated time, alone. Returns True when it changed."""
+    text = costs_json(costs)
+    changed = []
+
+    def work(conn):
+        rows = conn.execute("SELECT costs FROM cost_defaults").fetchall()
+        if len(rows) == 1 and rows[0].costs == text:
+            return
+        conn.execute("DELETE FROM cost_defaults")
+        conn.execute(
+            "INSERT INTO cost_defaults (costs, updated) VALUES (?, ?)", (text, _stamp())
+        )
+        changed.append(True)
+
+    _in_transaction(conn, work)
+    return bool(changed)
+
+
+def account_costs(account):
+    """An account row's costs as a dict, or None when it has none (layout 2 to 4,
+    or not set)."""
+    text = getattr(account, "costs", None) if not isinstance(account, dict) else account.get("costs")
+    return None if text is None else json.loads(text)
 
 
 def save_proposals(conn, strategy_id, signal_date, proposals):

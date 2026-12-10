@@ -13,6 +13,7 @@ import shutil
 from contextlib import closing
 from pathlib import Path
 
+from core.config import loader
 from core.data.accounts import store
 from core.data.market import reader
 from scripts import strategies_info
@@ -20,8 +21,6 @@ from scripts import strategies_info
 from ..backtest_runner import Refused, registered, run_backtest
 from .gates import api as gates
 
-# The random baseline's default number of runs.
-DEFAULT_RUNS = 100
 # The JSON figures keep this many decimals.
 _DECIMALS = 4
 # Read when the market file has no seal: every session counts.
@@ -32,8 +31,11 @@ class CannotStart(Exception):
     """The validation cannot start: nothing was run or written."""
 
 
-def validate_strategy(strategy_id, backtest_dir, live_dir, runs=DEFAULT_RUNS, config_path=None):
+def validate_strategy(strategy_id, backtest_dir, live_dir, runs=None, config_path=None):
     """Validate a strategy and write the result to its row in the live file.
+
+    runs is the number of random-baseline runs; by default the config's
+    [validation] random_runs. The gates' pass marks come from the same section.
 
     Returns {"strategy_id", "version", "verdict", "figures"}. Raises
     CannotStart for an unknown strategy, a missing folder or file, a strategy
@@ -43,6 +45,14 @@ def validate_strategy(strategy_id, backtest_dir, live_dir, runs=DEFAULT_RUNS, co
     strategy = registered().get(strategy_id)
     if strategy is None:
         raise CannotStart(f"unknown strategy {strategy_id!r}; known: {sorted(registered())}")
+    try:
+        config = _config(config_path)
+    except loader.ConfigError as error:
+        raise CannotStart(f"the config cannot be read: {error}") from None
+    marks = dict(config["validation"])  # the gates' pass marks
+    live_costs = dict(config["costs"])  # only used to upgrade the live accounts layout
+    if runs is None:
+        runs = marks["random_runs"]
     if runs < 1:
         raise CannotStart(f"runs must be 1 or more, not {runs}")
     backtest_dir, live_dir = Path(backtest_dir).resolve(), Path(live_dir).resolve()
@@ -55,7 +65,9 @@ def validate_strategy(strategy_id, backtest_dir, live_dir, runs=DEFAULT_RUNS, co
         raise CannotStart(f"there is no backtest data: no market database at {db_path}")
     if not live_file.is_file():
         raise CannotStart(f"there is no accounts file at {live_file}")
-    with closing(store.open_store(live_file, layout=store.LAYOUT_VALIDATION)) as conn:
+    with closing(
+        store.open_store(live_file, layout=store.LAYOUT_USERS, costs=live_costs)
+    ) as conn:
         if store.strategy(conn, strategy_id) is None:
             raise CannotStart(f"the live accounts file has no row for {strategy_id!r}")
 
@@ -73,14 +85,14 @@ def validate_strategy(strategy_id, backtest_dir, live_dir, runs=DEFAULT_RUNS, co
         in_figures = None
         if inside:
             run = _run_window(strategy_id, "in", inside, backtest_dir, market, config_path)
-            in_figures = {g["gate"]: g["figure"] for g in _window_gates(run)}
+            in_figures = {g["gate"]: g["figure"] for g in _window_gates(run, marks)}
         gate_list, beaten, made, reason = [], 0, 0, None
         if outside:
             run = _run_window(strategy_id, "out", outside, backtest_dir, market, config_path)
             randoms = _random_returns(strategy_id, outside, backtest_dir, market, runs, config_path)
             gate_list = [
-                *_window_gates(run),
-                gates.random_baseline.check(run["return_pct"], randoms),
+                *_window_gates(run, marks),
+                gates.random_baseline.check(run["return_pct"], randoms, marks),
             ]
             beaten = gates.random_baseline.beaten(run["return_pct"], randoms)
             made = len(randoms)
@@ -110,9 +122,16 @@ def validate_strategy(strategy_id, backtest_dir, live_dir, runs=DEFAULT_RUNS, co
         "baseline": {"beaten": beaten, "runs": made},
         "reason": reason,
     }
-    with closing(store.open_store(live_file, layout=store.LAYOUT_VALIDATION)) as conn:
+    with closing(
+        store.open_store(live_file, layout=store.LAYOUT_USERS, costs=live_costs)
+    ) as conn:
         store.save_validation(conn, strategy_id, version, verdict, figures)
     return {"strategy_id": strategy_id, "version": version, "verdict": verdict, "figures": figures}
+
+
+def _config(config_path):
+    """The whole config at config_path (default: the shared config)."""
+    return loader.load(config_path or Path(loader.__file__).with_name("shared.toml"))
 
 
 def _run_window(strategy_id, side, sessions, backtest_dir, market, config_path):
@@ -148,14 +167,14 @@ def _run_window(strategy_id, side, sessions, backtest_dir, market, config_path):
     }
 
 
-def _window_gates(run):
+def _window_gates(run, marks):
     """The five gates that judge one window, as their results."""
     return [
-        gates.enough_trades.check(len(run["net_pnls"])),
-        gates.expectancy.check(run["net_pnls"]),
-        gates.profit_factor.check(run["net_pnls"]),
-        gates.max_drawdown.check(run["start_capital"], run["equities"]),
-        gates.alpha.check(run["return_pct"], run["index_return_pct"]),
+        gates.enough_trades.check(len(run["net_pnls"]), marks),
+        gates.expectancy.check(run["net_pnls"], marks),
+        gates.profit_factor.check(run["net_pnls"], marks),
+        gates.max_drawdown.check(run["start_capital"], run["equities"], marks),
+        gates.alpha.check(run["return_pct"], run["index_return_pct"], marks),
     ]
 
 

@@ -29,18 +29,25 @@ object ApiClient {
         return if (url.toHttpUrlOrNull() == null) null else url
     }
 
-    fun create(address: String, key: String): FinvestApi? {
+    /**
+     * The API at the address. Each request carries `Authorization: Bearer <token>` when [token] gives one.
+     * An answer of 401 to a request that carried a token calls [onUnauthorized] (the session has ended).
+     */
+    fun create(address: String, token: () -> String? = { null }, onUnauthorized: () -> Unit = {}): FinvestApi? {
         val base = baseUrl(address) ?: return null
         val client = OkHttpClient.Builder()
             .connectTimeout(10, TimeUnit.SECONDS)
             .readTimeout(30, TimeUnit.SECONDS)
             .addInterceptor { chain ->
-                val request = if (key.isNotBlank()) {
-                    chain.request().newBuilder().header("X-API-Key", key.trim()).build()
+                val current = token()
+                val request = if (!current.isNullOrBlank()) {
+                    chain.request().newBuilder().header("Authorization", "Bearer $current").build()
                 } else {
                     chain.request()
                 }
-                chain.proceed(request)
+                val response = chain.proceed(request)
+                if (response.code == 401 && !current.isNullOrBlank()) onUnauthorized()
+                response
             }
             .build()
         return Retrofit.Builder()

@@ -33,3 +33,12 @@ max_retries = 3                       # retries of a failed day, after the first
 today_from = "19:00"                  # India time from which today's session counts as due
 download_pause_seconds = 1.0          # pause between downloads
 download_tries = 4                    # attempts per download address
+
+[validation]
+min_trades = 30                       # enough trades: at least this many closed trades
+min_expectancy_inr = 0.0              # expectancy: average net profit per trade above this
+min_profit_factor = 1.3               # profit factor: at least this
+max_drawdown_pct = 30.0               # max drawdown: no worse than this
+min_alpha_pct = 0.0                   # beat Nifty: return minus the index return above this (points)
+min_random_beaten_pct = 90.0          # random baseline: share of random runs beaten, at least this
+random_runs = 100                     # random baseline runs

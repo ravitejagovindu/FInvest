@@ -13,6 +13,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -27,14 +28,17 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import com.finvest.app.ui.screens.AccountPage
 import com.finvest.app.ui.screens.AccountsPage
+import com.finvest.app.ui.screens.ChangePasswordPage
 import com.finvest.app.ui.screens.MainScreen
 import com.finvest.app.ui.screens.MarketSyncPage
 import com.finvest.app.ui.screens.NewAccountScreen
 import com.finvest.app.ui.screens.PositionPage
 import com.finvest.app.ui.screens.ProfileScreen
 import com.finvest.app.ui.screens.ServerScreen
+import com.finvest.app.ui.screens.SignInScreen
 import com.finvest.app.ui.screens.StrategiesPage
 import com.finvest.app.ui.screens.StrategyPage
+import com.finvest.app.ui.screens.UsersPage
 import com.finvest.app.ui.theme.FTheme
 import com.finvest.app.ui.theme.FinvestTheme
 import com.finvest.app.ui.theme.Tokens
@@ -50,6 +54,8 @@ object Routes {
     const val SYNC = "sync"
     const val ACCOUNTS = "accounts"
     const val STRATEGIES = "strategies"
+    const val PASSWORD = "password"
+    const val USERS = "users"
 
     fun position(id: String) = "position/${android.net.Uri.encode(id)}"
     fun account(id: String) = "account/${android.net.Uri.encode(id)}"
@@ -77,10 +83,12 @@ fun AppRoot(vm: AppViewModel = viewModel()) {
             owner.lifecycle.addObserver(observer)
             onDispose { owner.lifecycle.removeObserver(observer) }
         }
-        if (s.address.isBlank()) {
-            ServerScreen(vm, firstLaunch = true, onDone = {})
-        } else {
-            AppNav(vm)
+        var serverPage by rememberSaveable { mutableStateOf(false) }
+        when {
+            s.address.isBlank() -> ServerScreen(vm, firstLaunch = true, onDone = {})
+            s.token == null && serverPage -> ServerScreen(vm, firstLaunch = false, onDone = { serverPage = false })
+            s.token == null -> SignInScreen(vm, s.address, onServer = { serverPage = true })
+            else -> AppNav(vm)
         }
     }
 }
@@ -154,6 +162,12 @@ private fun AppNav(vm: AppViewModel) {
             }
             composable(Routes.SERVER) {
                 ServerScreen(vm, firstLaunch = false, onDone = { nav.popBackStack() })
+            }
+            composable(Routes.PASSWORD) {
+                ChangePasswordPage(vm, onBack = { nav.popBackStack() })
+            }
+            composable(Routes.USERS) {
+                UsersPage(vm, onBack = { nav.popBackStack() })
             }
         }
     }

@@ -1,9 +1,16 @@
 """Gate: enough closed trades in the window to judge."""
 
-# Pass mark: at least this many closed trades.
-MARK = 30
+from . import marks as config_marks
+
+# Its pass mark in the config's [validation] section: at least this many
+# closed trades.
+KEY = "min_trades"
 
 
-def check(trades):
-    """trades is the number of closed trades in the window."""
-    return {"gate": "enough_trades", "figure": trades, "mark": MARK, "passed": trades >= MARK}
+def check(trades, marks=None):
+    """trades is the number of closed trades in the window.
+
+    marks is the [validation] section; read from the config when not given.
+    """
+    mark = (marks or config_marks.load())[KEY]
+    return {"gate": "enough_trades", "figure": trades, "mark": mark, "passed": trades >= mark}

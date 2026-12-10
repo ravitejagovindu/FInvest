@@ -28,26 +28,34 @@ import com.finvest.app.ui.components.FailureCard
 import com.finvest.app.ui.components.HeroCard
 import com.finvest.app.ui.components.KeyValueRow
 import com.finvest.app.ui.components.PageFrame
+import com.finvest.app.ui.components.SecondaryButton
 import com.finvest.app.ui.components.SectionHeader
 import com.finvest.app.ui.open
 import com.finvest.app.ui.theme.FTheme
 import com.finvest.app.ui.theme.FType
 import com.finvest.app.util.SyncWords
 
-/** Profile: the Accounts, Strategies and Market sync rows, each opening its own page, then Settings. Nothing signs in. */
+/**
+ * Profile: the user's name (GET /me), the Accounts, Strategies and Market sync rows, each opening its own
+ * page, the Users row for the owner only, Settings, then Change password and Log out.
+ */
 @Composable
 fun ProfileScreen(vm: AppViewModel, nav: NavHostController) {
     val c = FTheme.colors
     val data by vm.data.collectAsStateWithLifecycle()
     val settings by vm.settings.collectAsStateWithLifecycle()
+    val me by vm.me.collectAsStateWithLifecycle()
     val jobs = rememberJobs(vm, data.accounts to data.status)
     PageFrame("Profile", onBack = { nav.popBackStack() }) {
         HeroCard(Modifier.fillMaxWidth()) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                 Box(Modifier.size(64.dp).clip(CircleShape).background(AccentBrush), contentAlignment = Alignment.Center) {
-                    Text("R", style = FType.screenTitle.copy(fontSize = FType.screenTitle.fontSize * 0.87f), color = c.accentInk)
+                    Text(initial(me?.displayName), style = FType.screenTitle.copy(fontSize = FType.screenTitle.fontSize * 0.87f), color = c.accentInk)
                 }
-                Text("Ravi", style = FType.sectionTitle.copy(fontSize = FType.sectionTitle.fontSize * 1.19f), color = c.heroInk)
+                Column {
+                    Text(me?.displayName ?: "Loading…", style = FType.sectionTitle.copy(fontSize = FType.sectionTitle.fontSize * 1.19f), color = c.heroInk)
+                    me?.let { Text(it.username, style = FType.label, color = c.heroInk2) }
+                }
             }
         }
         data.failure?.let { FailureCard(it.message, it.network, vm::refresh) }
@@ -58,7 +66,11 @@ fun ProfileScreen(vm: AppViewModel, nav: NavHostController) {
                 KeyValueRow("Strategies", count(data.strategies.size, "strategy", "strategies"), onClick = { nav.open(Routes.STRATEGIES) })
                 val sync = jobs.jobs?.let(SyncWords::profileValue)
                     ?: if (jobs.failure != null) "Not available" else "Loading…"
-                KeyValueRow("Market sync", sync, divider = false, onClick = { nav.open(Routes.SYNC) })
+                val owner = me?.isOwner == true
+                KeyValueRow("Market sync", sync, divider = owner, onClick = { nav.open(Routes.SYNC) })
+                if (owner) {
+                    KeyValueRow("Users", "Reset a user", divider = false, onClick = { nav.open(Routes.USERS) })
+                }
             }
         }
 
@@ -74,10 +86,11 @@ fun ProfileScreen(vm: AppViewModel, nav: NavHostController) {
         FCard(Modifier.fillMaxWidth(), padding = 0.dp) {
             Column(Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) {
                 KeyValueRow("Server", settings?.address.orEmpty().ifEmpty { "Not set" }, onClick = { nav.open(Routes.SERVER) })
-                KeyValueRow("Key", if (settings?.key.isNullOrBlank()) "Not set" else "Set", onClick = { nav.open(Routes.SERVER) })
                 KeyValueRow("App version", BuildConfig.VERSION_NAME, divider = false)
             }
         }
+        SecondaryButton("Change password", { nav.open(Routes.PASSWORD) }, Modifier.fillMaxWidth())
+        SecondaryButton("Log out", vm::logout, Modifier.fillMaxWidth())
     }
 }
 

@@ -44,6 +44,7 @@ fun MainScreen(
     nav: NavHostController,
 ) {
     val data by vm.data.collectAsStateWithLifecycle()
+    val me by vm.me.collectAsStateWithLifecycle()
     var switcher by rememberSaveable { mutableStateOf(false) }
     val account = data.account ?: data.accounts.firstOrNull { it.accountId == data.currentId }
 
@@ -52,6 +53,7 @@ fun MainScreen(
             TopBar(
                 accountName = account?.name ?: "FInvest",
                 mode = account?.mode,
+                letter = initial(me?.displayName),
                 onSwitch = { switcher = true },
                 onProfile = { nav.open(Routes.PROFILE) },
             )
@@ -109,3 +111,6 @@ private fun TabContent(
         else -> PositionsScreen(data, vm, posView, onPosView, onOpen = { nav.open(Routes.position(it)) })
     }
 }
+
+/** The avatar letter: the first letter of the user's name, or a dot while it loads. */
+fun initial(name: String?): String = name?.trim()?.firstOrNull()?.uppercaseChar()?.toString() ?: "·"

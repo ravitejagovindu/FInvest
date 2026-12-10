@@ -5,7 +5,7 @@ python -m scripts.strategy_status --data-dir <folder> --strategy <id>
 python -m scripts.strategy_status --data-dir <folder> --strategy <id>
     --record-validation <file>
 
-Opens the accounts file with layout 4, saves the strategy's row from its
+Opens the accounts file with layout 5, saves the strategy's row from its
 description, then sets the statuses given (Not started, Testing or Approved).
 A backtest status of Approved is refused unless the row's latest validation
 Passed for its current settings (validated_version equals current_version).
@@ -28,12 +28,18 @@ from contextlib import closing
 from datetime import date, datetime
 from pathlib import Path
 
+from core.config import loader
 from core.data.accounts import store
 from scripts import strategies_info
 
 
 def log(text):
     print(text, flush=True)
+
+
+def config_costs():
+    """The shared config's [costs] (used only to upgrade the accounts layout)."""
+    return dict(loader.load(Path(loader.__file__).with_name("shared.toml"))["costs"])
 
 
 def approval_refusal(row):
@@ -197,7 +203,9 @@ def main(argv=None):
         return 2
     info = known[args.strategy]
     try:
-        with closing(store.open_store(data_dir / "accounts.db", layout=4)) as conn:
+        with closing(
+            store.open_store(data_dir / "accounts.db", layout=5, costs=config_costs)
+        ) as conn:
             store.save_strategy(
                 conn,
                 {
@@ -227,7 +235,7 @@ def main(argv=None):
                     at=record["validated_at"],
                 )
             row = store.strategy(conn, args.strategy)
-    except (RuntimeError, sqlite3.Error) as exc:
+    except (RuntimeError, sqlite3.Error, loader.ConfigError) as exc:
         log(f"cannot start: {exc}")
         return 2
     for name, value in row._asdict().items():

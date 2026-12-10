@@ -22,6 +22,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.finvest.app.net.ApiClient
 import com.finvest.app.net.JobAccount
 import com.finvest.app.net.JobRun
@@ -150,15 +151,20 @@ fun kindColor(c: FColors, kind: SyncWords.Kind): Color = when (kind) {
     SyncWords.Kind.HOLIDAY, SyncWords.Kind.NONE -> c.muted
 }
 
-/** The Market sync page: state, prices up to, accounts, recent syncs, Sync now and Fix stuck sync. */
+/**
+ * The Market sync page: state, prices up to, the user's accounts, recent syncs, and for the owner only
+ * Sync now and Fix stuck sync.
+ */
 @Composable
 fun MarketSyncPage(vm: AppViewModel, onBack: () -> Unit) {
     val c = FTheme.colors
     val h = rememberJobs(vm)
+    val me by vm.me.collectAsStateWithLifecycle()
     var confirming by remember { mutableStateOf(false) }
     val jobs = h.jobs
     val running = h.running
-    val footer: (@Composable () -> Unit)? = if (jobs == null) null else {
+    val owner = me?.isOwner == true
+    val footer: (@Composable () -> Unit)? = if (jobs == null || !owner) null else {
         {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 if (jobs.stuck && !running) {
@@ -239,7 +245,7 @@ fun MarketSyncPage(vm: AppViewModel, onBack: () -> Unit) {
         }
     }
 
-    if (confirming && jobs != null) {
+    if (confirming && jobs != null && owner) {
         ClearSheet(jobs, h.busy, onDismiss = { confirming = false }, onConfirm = { h.clearStuck { confirming = false } })
     }
 }
