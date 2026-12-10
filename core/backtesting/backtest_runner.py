@@ -12,7 +12,7 @@ from core.engine import api as engine
 from core.strategies.momentum_calm import api as momentum_calm
 
 from . import results
-from .validations import api as validations
+from .integrity import api as integrity
 
 # The strategies a backtest runs.
 _STRATEGIES = (momentum_calm,)
@@ -92,7 +92,7 @@ def run_backtest(name, start, end, data_dir, account_id, config_path, account_de
                     market,
                 )
             history = store.history(conn, account_id)
-            failures = validations.check_run(
+            failures = integrity.check_run(
                 history, account, market, sessions, slippage_pct
             )
             run = {
