@@ -9,13 +9,13 @@ from core.config import loader
 from core.data.accounts import store
 from core.data.market import reader
 from core.engine import api as engine
-from core.strategies.momentum_calm import api as momentum_calm
+from core.strategies import registry
 
 from . import metrics, results
 from .integrity import api as integrity
 
-# The strategies a backtest can run, in the order they run.
-_STRATEGIES = (momentum_calm,)
+# The strategies a backtest can run (the registry's), in the order they run.
+_STRATEGIES = tuple(registry.modules().values())
 
 # The account's numbers when it is created and an argument is not given.
 _DEFAULTS = {

@@ -1,12 +1,22 @@
-"""Strategy descriptions: name, text, frequency and a fingerprint of the settings."""
+"""The one list of strategies: each strategy's api module, and its description.
+
+Every script and the backtest take their strategies from here. A strategy is
+added by coding it and listing its module in MODULES; registering it in the
+live accounts file is scripts.register_strategies' job.
+"""
 
 import hashlib
 import json
 
 from core.strategies.momentum_calm import api as momentum_calm
 
-# Every strategy the runner knows.
-_MODULES = (momentum_calm,)
+# Every strategy, as its api module.
+MODULES = (momentum_calm,)
+
+
+def modules():
+    """Every strategy's api module, by strategy id."""
+    return {module.ID: module for module in sorted(MODULES, key=lambda m: m.ID)}
 
 
 def describe(module):
@@ -27,5 +37,5 @@ def describe(module):
 
 
 def registry():
-    """describe() for every strategy the runner knows, by strategy_id."""
-    return [describe(module) for module in sorted(_MODULES, key=lambda m: m.ID)]
+    """describe() for every strategy, by strategy_id."""
+    return [describe(module) for module in modules().values()]

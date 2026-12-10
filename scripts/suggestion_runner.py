@@ -33,11 +33,10 @@ from pathlib import Path
 from core.config import loader
 from core.data.accounts import store
 from core.engine import api as engine
-from core.strategies.momentum_calm import api as momentum_calm
-from scripts import strategies_info
+from core.strategies import registry
 
-# The strategy of each strategy id.
-_STRATEGIES = {momentum_calm.ID: momentum_calm}
+# The strategy of each strategy id (the registry's).
+_STRATEGIES = registry.modules()
 
 FAILURES_FILE = "account_failures.json"
 
@@ -183,7 +182,7 @@ def run(conn, market, settings, universe, failures=None, only=None):
     store.save_cost_defaults(conn, settings["costs"])
     for sid, strategy in _STRATEGIES.items():
         store.refresh_strategy_version(
-            conn, sid, strategies_info.describe(strategy)["version"]
+            conn, sid, registry.describe(strategy)["version"]
         )
     exit_settings = {sid: strategy.EXIT for sid, strategy in _STRATEGIES.items()}
     loaded = sorted({row.run_date for row in store.job_runs(conn, status="SUCCESS")})

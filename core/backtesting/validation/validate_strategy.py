@@ -16,7 +16,7 @@ from pathlib import Path
 from core.config import loader
 from core.data.accounts import store
 from core.data.market import reader
-from scripts import strategies_info
+from core.strategies import registry
 
 from ..backtest_runner import Refused, registered, run_backtest
 from .gates import api as gates
@@ -71,7 +71,7 @@ def validate_strategy(strategy_id, backtest_dir, live_dir, runs=None, config_pat
         if store.strategy(conn, strategy_id) is None:
             raise CannotStart(f"the live accounts file has no row for {strategy_id!r}")
 
-    version = strategies_info.describe(strategy)["version"]
+    version = registry.describe(strategy)["version"]
     market = {"db_path": str(db_path), "ref_dir": str(backtest_dir / "reference")}
     last = reader.sealed_through(db_path) or _FAR_FUTURE
     every = reader.sessions(market["db_path"], last)

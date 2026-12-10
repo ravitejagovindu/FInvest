@@ -30,7 +30,7 @@ from pathlib import Path
 
 from core.config import loader
 from core.data.accounts import store
-from scripts import strategies_info
+from core.strategies import registry
 
 
 def log(text):
@@ -179,7 +179,7 @@ def main(argv=None):
     parser.add_argument("--record-validation")
     args = parser.parse_args(argv)
 
-    known = {info["strategy_id"]: info for info in strategies_info.registry()}
+    known = {info["strategy_id"]: info for info in registry.registry()}
     if args.strategy not in known:
         log(f"unknown strategy {args.strategy!r}; known: {sorted(known)}")
         return 1
