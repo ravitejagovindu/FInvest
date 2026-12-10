@@ -323,6 +323,9 @@ private fun OwnerActions(vm: AppViewModel, s: StrategyDetail, onChanged: () -> U
                     style = muted, color = c.muted,
                 )
             }
+            !s.canValidate -> {
+                Text("Approved for the current settings", style = muted, color = c.muted)
+            }
             else -> {
                 Text(
                     "Runs the backtest on the years it was tuned on and the years after, then the random runs, and checks the gates. The result shows in the Validation card.",
@@ -341,11 +344,13 @@ private fun OwnerActions(vm: AppViewModel, s: StrategyDetail, onChanged: () -> U
         }
     }
     h.actionError?.let { StatusBanner("Not started.", it, c.loss, Modifier.fillMaxWidth()) }
-    PrimaryButton(
-        if (h.running) "Validation running…" else "Backtest and validate",
-        { confirmRun = true },
-        enabled = !h.running && !h.busy,
-    )
+    if (s.canValidate) {
+        PrimaryButton(
+            if (h.running) "Validation running…" else "Backtest and validate",
+            { confirmRun = true },
+            enabled = !h.running && !h.busy,
+        )
+    }
 
     SectionHeader("Set status", "Owner only")
     FCard(Modifier.fillMaxWidth()) {
