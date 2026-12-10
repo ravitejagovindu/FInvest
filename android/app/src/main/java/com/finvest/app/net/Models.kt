@@ -86,6 +86,8 @@ data class Position(
     @SerialName("current_stop") val currentStop: Double,
     @SerialName("stop_increment") val stopIncrement: Double?,
     @SerialName("distance_to_stop_pct") val distanceToStopPct: Double?,
+    /** True when the symbol is on an NSE surveillance list (ASM or GSM) in the latest snapshot. */
+    @SerialName("under_surveillance") val underSurveillance: Boolean = false,
 )
 
 /** GET /accounts/{id}/trades (each item). */
@@ -323,6 +325,8 @@ data class Jobs(
     @SerialName("running") val running: Boolean,
     @SerialName("stuck") val stuck: Boolean,
     @SerialName("loaded_through") val loadedThrough: String?,
+    /** The date of the latest complete surveillance snapshot, or null. */
+    @SerialName("surveillance_through") val surveillanceThrough: String? = null,
     @SerialName("runs") val runs: List<JobRun>,
     @SerialName("accounts") val accounts: List<JobAccount>,
 )

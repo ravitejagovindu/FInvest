@@ -44,6 +44,7 @@ import com.finvest.app.ui.theme.FTheme
 import com.finvest.app.ui.theme.FType
 import com.finvest.app.util.Format
 import com.finvest.app.util.StrategyWords
+import com.finvest.app.util.SurveillanceWords
 import com.finvest.app.util.SyncWords
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -195,6 +196,13 @@ fun MarketSyncPage(vm: AppViewModel, onBack: () -> Unit) {
                     )
                 }
                 StatusChip(SyncWords.word(kind), color)
+            }
+            SurveillanceWords.warning(jobs)?.let {
+                Text(
+                    it,
+                    style = FType.label.copy(fontWeight = FontWeight.Bold), color = c.warn,
+                    modifier = Modifier.padding(top = 10.dp),
+                )
             }
             if (h.watching) {
                 Text(

@@ -25,7 +25,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.finvest.app.util.SurveillanceWords
 import com.finvest.app.ui.theme.FShapes
 import com.finvest.app.ui.theme.FTheme
 import com.finvest.app.ui.theme.FType
@@ -41,6 +43,26 @@ fun StatusChip(text: String, color: Color, onChipGround: Boolean = false) {
             .padding(horizontal = 8.dp, vertical = 2.dp),
     ) {
         Text(text, style = FType.label.copy(fontSize = FType.label.fontSize * 0.92f, fontWeight = FontWeight.ExtraBold), color = color, maxLines = 1)
+    }
+}
+
+/** The warn information chip "Under surveillance" on a held position; ellipsizes when short of room. */
+@Composable
+fun SurveillanceChip(modifier: Modifier = Modifier) {
+    val c = FTheme.colors
+    Box(
+        modifier
+            .clip(FShapes.pill)
+            .background(c.tint(c.warn, 0.16f))
+            .padding(horizontal = 8.dp, vertical = 2.dp),
+    ) {
+        Text(
+            SurveillanceWords.CHIP,
+            style = FType.label.copy(fontSize = FType.label.fontSize * 0.92f, fontWeight = FontWeight.ExtraBold),
+            color = c.warn,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
     }
 }
 
