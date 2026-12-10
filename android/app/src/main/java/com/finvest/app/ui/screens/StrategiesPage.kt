@@ -22,6 +22,7 @@ import com.finvest.app.ui.components.FIcons
 import com.finvest.app.ui.components.FailureCard
 import com.finvest.app.ui.components.Monogram
 import com.finvest.app.ui.components.PageFrame
+import com.finvest.app.ui.components.ValidationIcon
 import com.finvest.app.ui.open
 import com.finvest.app.ui.theme.FTheme
 import com.finvest.app.ui.theme.FType
@@ -44,6 +45,7 @@ fun StrategiesPage(vm: AppViewModel, nav: NavHostController) {
                             style = FType.label.copy(fontWeight = FontWeight.Medium), color = c.muted,
                         )
                     }
+                    ValidationIcon(s.validation)
                     FIcon(FIcons.NEXT, c.muted, 18.dp)
                 }
             }

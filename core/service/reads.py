@@ -1,5 +1,6 @@
 """The door's reads, and its errors. Every read returns plain data."""
 
+import json
 from contextlib import closing, contextmanager
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
@@ -81,9 +82,33 @@ def _strategy_row(row):
     }
 
 
+def _validation(row):
+    """The strategy's latest validation, or None when nothing is saved.
+
+    {version, verdict, at, figures, current}: figures is the saved JSON read
+    back (None if it cannot be read); current is true when the validated version
+    is the strategy's current_version.
+    """
+    if row.validation_verdict is None:
+        return None
+    try:
+        figures = json.loads(row.validation_figures)
+    except (TypeError, ValueError):
+        figures = None
+    return {
+        "version": row.validated_version,
+        "verdict": row.validation_verdict,
+        "at": row.validated_at,
+        "figures": figures,
+        "current": row.validated_version is not None
+        and row.validated_version == row.current_version,
+    }
+
+
 def _strategy_dict(conn, row):
     result = _strategy_row(row)
     result["settings_changed"] = _settings_changed(row)
+    result["validation"] = _validation(row)
     result["accounts_using"] = [
         {
             "account_id": a.account_id,
@@ -140,6 +165,7 @@ def account_dict(conn, row, with_strategies=False):
                         "current_version": None,
                         "updated": None,
                         "settings_changed": False,
+                        "validation": None,
                         "accounts_using": [],
                     }
                 )
@@ -241,6 +267,7 @@ def strategies(data_dir):
         for row in store.strategies(conn):
             item = _strategy_row(row)
             item["settings_changed"] = _settings_changed(row)
+            item["validation"] = _validation(row)
             item["accounts_using"] = len(_users(conn, row.strategy_id))
             result.append(item)
         return result

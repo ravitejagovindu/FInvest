@@ -134,6 +134,48 @@ data class Suggestion(
     @SerialName("reduced") val reduced: Boolean,
 )
 
+/** One gate's result: figure is null when it cannot be worked out (no trades, no losing trade). */
+@Serializable
+data class ValidationGate(
+    @SerialName("gate") val gate: String,
+    @SerialName("figure") val figure: Double?,
+    @SerialName("mark") val mark: Double,
+    @SerialName("passed") val passed: Boolean,
+)
+
+@Serializable
+data class ValidationWindows(
+    @SerialName("in") val inSample: List<String>?,
+    @SerialName("out") val outOfSample: List<String>?,
+)
+
+@Serializable
+data class ValidationBaseline(
+    @SerialName("beaten") val beaten: Int,
+    @SerialName("runs") val runs: Int,
+)
+
+/** The saved validation_figures (statistics design, section 9). */
+@Serializable
+data class ValidationFigures(
+    @SerialName("windows") val windows: ValidationWindows?,
+    @SerialName("runs") val runs: Int?,
+    @SerialName("gates") val gates: List<ValidationGate> = emptyList(),
+    @SerialName("in_sample") val inSample: Map<String, Double?>?,
+    @SerialName("baseline") val baseline: ValidationBaseline?,
+    @SerialName("reason") val reason: String?,
+)
+
+/** A strategy's latest validation; null on the strategy when nothing is saved. */
+@Serializable
+data class Validation(
+    @SerialName("version") val version: String?,
+    @SerialName("verdict") val verdict: String,
+    @SerialName("at") val at: String?,
+    @SerialName("figures") val figures: ValidationFigures?,
+    @SerialName("current") val current: Boolean,
+)
+
 /** GET /strategies (each item): accounts_using is a count. */
 @Serializable
 data class StrategySummary(
@@ -147,6 +189,7 @@ data class StrategySummary(
     @SerialName("current_version") val currentVersion: String,
     @SerialName("updated") val updated: String,
     @SerialName("settings_changed") val settingsChanged: Boolean,
+    @SerialName("validation") val validation: Validation? = null,
     @SerialName("accounts_using") val accountsUsing: Int,
 )
 
@@ -174,6 +217,7 @@ data class StrategyDetail(
     @SerialName("current_version") val currentVersion: String?,
     @SerialName("updated") val updated: String?,
     @SerialName("settings_changed") val settingsChanged: Boolean,
+    @SerialName("validation") val validation: Validation? = null,
     @SerialName("accounts_using") val accountsUsing: List<StrategyUser>,
 )
 

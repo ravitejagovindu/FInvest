@@ -47,6 +47,7 @@ import com.finvest.app.ui.components.PrimaryButton
 import com.finvest.app.ui.components.SecondaryButton
 import com.finvest.app.ui.components.StatusBanner
 import com.finvest.app.ui.components.StatusChip
+import com.finvest.app.ui.components.ValidationIcon
 import com.finvest.app.ui.components.goldPill
 import com.finvest.app.ui.components.pill
 import com.finvest.app.ui.components.pressable
@@ -157,6 +158,7 @@ fun AccountPage(vm: AppViewModel, accountId: String, onBack: () -> Unit, onViewe
                         Text(s?.name ?: summary?.name ?: id, style = FType.value.copy(fontSize = FType.body.fontSize), color = c.text)
                         (s?.frequency ?: summary?.frequency)?.let { Text(it, style = FType.label.copy(fontWeight = FontWeight.Medium), color = c.muted) }
                     }
+                    ValidationIcon(if (s != null) s.validation else summary?.validation)
                 }
             }
         }

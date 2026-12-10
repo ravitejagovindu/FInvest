@@ -1,8 +1,14 @@
 package com.finvest.app.ui.screens
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -19,10 +25,12 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.finvest.app.net.ApiClient
 import com.finvest.app.net.StrategyDetail
+import com.finvest.app.net.Validation
 import com.finvest.app.ui.AppViewModel
 import com.finvest.app.ui.components.FCard
 import com.finvest.app.ui.components.FIcon
 import com.finvest.app.ui.components.FIcons
+import com.finvest.app.ui.components.FactTile
 import com.finvest.app.ui.components.FailureCard
 import com.finvest.app.ui.components.FoilText
 import com.finvest.app.ui.components.HeroCard
@@ -31,11 +39,13 @@ import com.finvest.app.ui.components.ModeBadge
 import com.finvest.app.ui.components.PageFrame
 import com.finvest.app.ui.components.SectionHeader
 import com.finvest.app.ui.components.StatusBanner
+import com.finvest.app.ui.components.StatusChip
 import com.finvest.app.ui.components.goldPill
 import com.finvest.app.ui.components.pill
 import com.finvest.app.ui.theme.FTheme
 import com.finvest.app.ui.theme.FType
 import com.finvest.app.util.Format
+import com.finvest.app.util.ValidationWords
 
 /** The strategy page: name, rhythm, backtest and paper status, description, accounts using it. */
 @Composable
@@ -71,6 +81,7 @@ fun StrategyPage(vm: AppViewModel, strategyId: String, onBack: () -> Unit, onAcc
             Text("How it works", style = FType.label, color = c.muted)
             Text(s.description ?: Format.DASH, style = FType.body.copy(fontSize = FType.value.fontSize, fontWeight = FontWeight.SemiBold), color = c.text, modifier = Modifier.padding(top = 3.dp))
         }
+        ValidationCard(s.validation)
         SectionHeader("Used by", if (s.accountsUsing.isEmpty()) null else "Tap to open the account")
         if (s.accountsUsing.isEmpty()) {
             Text("No account uses it yet.", style = FType.label.copy(fontWeight = FontWeight.Medium), color = c.muted, modifier = Modifier.padding(horizontal = 4.dp))
@@ -86,5 +97,58 @@ fun StrategyPage(vm: AppViewModel, strategyId: String, onBack: () -> Unit, onAcc
             }
         }
         Text("Detailed performance figures come in a later stage.", style = FType.label.copy(fontWeight = FontWeight.Medium), color = c.muted, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
+    }
+}
+
+/** The strategy's latest validation: verdict, whether it is for the current settings, the gates, the windows. */
+@Composable
+private fun ValidationCard(v: Validation?) {
+    val c = FTheme.colors
+    val muted = FType.label.copy(fontWeight = FontWeight.Medium)
+    FCard(Modifier.fillMaxWidth()) {
+        Text("Validation", style = FType.label, color = c.muted)
+        if (v == null) {
+            Text("Not validated yet", style = muted, color = c.muted, modifier = Modifier.padding(top = 6.dp))
+            return@FCard
+        }
+        val passed = v.verdict == ValidationWords.PASSED
+        Row(Modifier.padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            StatusChip(v.verdict, if (passed) c.gain else c.loss)
+            Text(ValidationWords.validatedAt(v.at), style = muted, color = c.muted)
+        }
+        Row(Modifier.padding(top = 10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            if (v.current) {
+                FIcon(FIcons.CHECK, c.gain, 16.dp)
+                Text("For the current settings", style = FType.label.copy(fontWeight = FontWeight.Bold), color = c.gain)
+            } else {
+                FIcon(FIcons.CLOCK, c.warn, 16.dp)
+                Text("For older settings: run it again before approving", style = FType.label.copy(fontWeight = FontWeight.Bold), color = c.warn)
+            }
+        }
+        val f = v.figures
+        if (f != null && f.gates.isNotEmpty()) {
+            Column(Modifier.padding(top = 10.dp)) {
+                f.gates.forEachIndexed { i, g ->
+                    if (i > 0) Box(Modifier.fillMaxWidth().height(1.dp).background(c.line))
+                    Row(Modifier.fillMaxWidth().padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        if (g.passed) {
+                            FIcon(FIcons.CHECK, c.gain, 18.dp, description = "Passed")
+                        } else {
+                            FIcon(FIcons.CLOSE, c.loss, 18.dp, description = "Not passed")
+                        }
+                        Text(ValidationWords.gateName(g.gate), style = FType.body.copy(fontWeight = FontWeight.SemiBold), color = c.text, modifier = Modifier.weight(1f))
+                        Text(ValidationWords.gateLine(g, f.baseline), style = muted, color = c.muted, textAlign = TextAlign.End)
+                    }
+                }
+            }
+        }
+        Row(Modifier.fillMaxWidth().padding(top = 10.dp).height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            FactTile("Judged on (out of sample)", ValidationWords.window(f?.windows?.outOfSample), modifier = Modifier.weight(1f).fillMaxHeight())
+            FactTile("Tuned on (in sample)", ValidationWords.window(f?.windows?.inSample), modifier = Modifier.weight(1f).fillMaxHeight())
+        }
+        ValidationWords.reason(f?.reason)?.let {
+            Text(it, style = FType.body.copy(fontWeight = FontWeight.SemiBold), color = c.text, modifier = Modifier.padding(top = 10.dp))
+        }
+        Text(ValidationWords.inSample(f?.inSample), style = muted, color = c.muted, modifier = Modifier.padding(top = 10.dp))
     }
 }
