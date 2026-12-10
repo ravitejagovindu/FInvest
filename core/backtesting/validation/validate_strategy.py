@@ -32,7 +32,7 @@ _DECIMALS = 4
 # Read when the market file has no seal: every session counts.
 _FAR_FUTURE = "9999-12-31"
 # The layout the live accounts file is opened with.
-_LIVE_LAYOUT = store.LAYOUT_USERS
+_LIVE_LAYOUT = store.LAYOUT_ACTIVE
 
 
 class CannotStart(Exception):

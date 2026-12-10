@@ -730,7 +730,7 @@ def main(argv=None):
         return 2
 
     with closing(
-        store.open_store(data_dir / "accounts.db", layout=5, costs=costs)
+        store.open_store(data_dir / "accounts.db", layout=6, costs=costs)
     ) as accounts:
         busy = store.job_runs(accounts, status="IN_PROGRESS")
         if busy:

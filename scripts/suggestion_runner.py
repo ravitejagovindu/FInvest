@@ -12,7 +12,7 @@ With --account, only that account is processed (its missing loaded days, in
 order); proposals already stored for a day are reused. An unknown, backtest or
 not-active account exits 2.
 
-Each account's fills and sells use its own costs (layout 5); at the start of
+Each account's fills and sells use its own costs (layout 5 on); at the start of
 each pass the cost defaults are refreshed from the config's [costs]. Backtests
 keep the config's costs.
 
@@ -143,7 +143,7 @@ def main(argv=None):
     universe = dict(cfg["universe"])
     failures = Failures(data_dir / FAILURES_FILE)
     with closing(
-        store.open_store(data_dir / "accounts.db", layout=5, costs=settings["costs"])
+        store.open_store(data_dir / "accounts.db", layout=6, costs=settings["costs"])
     ) as conn:
         if args.account is not None:
             refusal = _account_refusal(conn, args.account)

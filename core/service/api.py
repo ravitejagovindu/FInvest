@@ -3,7 +3,7 @@ the daily job (the pass lock, and the market file's seal, read only), and the
 owner's strategy actions (the validation lock and progress file, read only). From
 the market file it also reads, read only, the Nifty index closes and the
 holidays; from the config, read only, the trading costs (only to upgrade the
-accounts file to layout 5).
+accounts file through layout 5).
 
 Every function takes data_dir (the folder that holds accounts.db) first, opens
 the file with the live layout, closes it before returning, and returns plain

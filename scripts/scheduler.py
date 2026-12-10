@@ -4,8 +4,8 @@ python -m scripts.scheduler --data-dir <live folder> [--config <file>]
 
 Runs until stopped. At start-up it runs one pass at once; after that it runs a
 pass once for each slot of [scheduler] slots (India time) when the slot has
-passed and has not run today. A pass is scripts.run_pass's: the calendar
-updater (its exit code is only logged), then the ingestor, and the runner only
+passed and has not run today. A pass is scripts.run_pass's: the register step
+and the calendar updater (their exit codes are only logged), then the ingestor, and the runner only
 if the ingestor exited 0, all while holding the pass lock. When another pass
 holds the lock, the slot is skipped and logged. It never opens a database.
 """

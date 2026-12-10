@@ -10,7 +10,7 @@ from core.data.accounts import store
 from core.data.market import reader as market
 
 # The layout the door opens the live accounts file with.
-LAYOUT = 5
+LAYOUT = 6
 
 _INDIA = timezone(timedelta(hours=5, minutes=30))
 # India time from which today's session counts as due: the ingestor's today_from
@@ -41,7 +41,7 @@ class Invalid(ServiceError):
 
 def config_costs():
     """The config's [costs] values, read only (used only when the accounts file
-    is upgraded to layout 5)."""
+    is upgraded through layout 5)."""
     return dict(loader.load(Path(loader.__file__).with_name("shared.toml"))["costs"])
 
 
