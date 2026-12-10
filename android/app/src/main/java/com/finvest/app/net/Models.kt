@@ -226,6 +226,8 @@ data class StrategyDetail(
     @SerialName("active") val active: Boolean = true,
     @SerialName("settings_changed") val settingsChanged: Boolean,
     @SerialName("validation") val validation: Validation? = null,
+    /** GET /strategies/{id} only: active and not approved for its current settings. */
+    @SerialName("can_validate") val canValidate: Boolean = false,
     @SerialName("accounts_using") val accountsUsing: List<StrategyUser>,
 )
 

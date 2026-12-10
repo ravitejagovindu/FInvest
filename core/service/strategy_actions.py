@@ -12,7 +12,9 @@ from pathlib import Path
 from core.data.accounts import api as accounts_api
 from core.data.accounts import store
 
-from .reads import Invalid, NotFound, Refused, connect, get_strategy, owner_only
+from .reads import (
+    Invalid, NotFound, Refused, approved_for_current, connect, get_strategy, owner_only,
+)
 
 _PROGRESS_FILE = "validation_progress.json"  # written by the validation run only
 _PROGRESS_FIELDS = ("strategy_id", "started", "step", "done", "total", "finished", "outcome")
@@ -39,11 +41,17 @@ def _validation_running(data_dir):
 
 def validation_allowed(data_dir, user, strategy_id):
     """None when the owner may start a validation of the strategy now; otherwise
-    Refused (owner_only, strategy_inactive, validation_running) or NotFound
+    Refused (owner_only, strategy_inactive, already_approved, validation_running) or NotFound
     (strategy_not_found)."""
     with connect(data_dir) as conn:
         owner_only(conn, user)
-        _refuse_inactive(_strategy(conn, strategy_id))
+        row = _strategy(conn, strategy_id)
+        _refuse_inactive(row)
+        if approved_for_current(row):
+            raise Refused(
+                "already_approved",
+                "This strategy is approved for its current settings",
+            )
     if _validation_running(data_dir):
         raise Refused("validation_running", "a validation is already running")
 

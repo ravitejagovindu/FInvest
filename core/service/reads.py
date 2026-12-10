@@ -101,6 +101,16 @@ def _settings_changed(row):
     return bool(row.approved_version) and row.approved_version != row.current_version
 
 
+def approved_for_current(row):
+    """True when the strategy's backtest status is Approved for its current
+    version (approved_version equals current_version)."""
+    return (
+        row.backtest_status == "Approved"
+        and bool(row.approved_version)
+        and row.approved_version == row.current_version
+    )
+
+
 def _users(conn, strategy_id, user):
     """The user's own non-backtest accounts running a strategy, by account id."""
     users = []
@@ -317,13 +327,16 @@ def strategies(data_dir, user):
 
 
 def get_strategy(data_dir, user, strategy_id):
-    """One strategy row, settings_changed, and the user's own accounts using it."""
+    """One strategy row, settings_changed, can_validate (active and not approved
+    for its current settings), and the user's own accounts using it."""
     with connect(data_dir) as conn:
         user_row(conn, user)
         row = store.strategy(conn, strategy_id)
         if row is None:
             raise NotFound("strategy_not_found", f"no strategy {strategy_id!r}")
-        return _strategy_dict(conn, row, user)
+        result = _strategy_dict(conn, row, user)
+        result["can_validate"] = bool(getattr(row, "active", 1)) and not approved_for_current(row)
+        return result
 
 
 def _market_path(data_dir):
