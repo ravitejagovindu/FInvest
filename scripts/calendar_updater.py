@@ -100,8 +100,16 @@ def update_holidays(fetcher, conn):
                     (name, stamp, day),
                 )
                 renamed += 1
+        # The feed has no year and may move to the next year's list early, so a
+        # stored day is removed only when the feed lists a day of its year.
+        feed_years = {day[:4] for day in days}
         for day, (_, source) in stored.items():
-            if source == "nse_feed" and day > today and day not in days:
+            if (
+                source == "nse_feed"
+                and day > today
+                and day[:4] in feed_years
+                and day not in days
+            ):
                 conn.execute("DELETE FROM market_holidays WHERE day = ?", (day,))
                 removed += 1
         conn.execute("COMMIT")

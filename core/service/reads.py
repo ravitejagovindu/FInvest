@@ -13,9 +13,6 @@ from core.data.market import reader as market
 LAYOUT = 6
 
 _INDIA = timezone(timedelta(hours=5, minutes=30))
-# India time from which today's session counts as due: the ingestor's today_from
-# in core/config/shared.toml (the door does not read the config).
-_TODAY_FROM = "19:00"
 
 
 class ServiceError(Exception):
@@ -43,6 +40,14 @@ def config_costs():
     """The config's [costs] values, read only (used only when the accounts file
     is upgraded through layout 5)."""
     return dict(loader.load(Path(loader.__file__).with_name("shared.toml"))["costs"])
+
+
+def config_today_from(path=None):
+    """The config's [ingestor] today_from: the India time (HH:MM) from which
+    today's session counts as due. path defaults to core/config/shared.toml."""
+    if path is None:
+        path = Path(loader.__file__).with_name("shared.toml")
+    return loader.load(path)["ingestor"]["today_from"]
 
 
 @contextmanager
@@ -363,12 +368,13 @@ def benchmark(data_dir, start, end):
     return [{"date": bar.trade_date, "close": bar.close} for bar in bars]
 
 
-def expected_through(holidays, now):
+def expected_through(holidays, now, today_from):
     """The latest date on or before now's date that is a weekday and not in
-    holidays; now's date counts only from _TODAY_FROM, otherwise the search
-    starts the day before. now is an India-time datetime; returns ISO text."""
+    holidays; now's date counts only from today_from (HH:MM, the config's
+    [ingestor] today_from), otherwise the search starts the day before. now is
+    an India-time datetime; returns ISO text."""
     day = now.date()
-    if now.strftime("%H:%M") < _TODAY_FROM:
+    if now.strftime("%H:%M") < today_from:
         day -= timedelta(days=1)
     while day.weekday() >= 5 or day.isoformat() in holidays:
         day -= timedelta(days=1)
@@ -379,7 +385,9 @@ def _expected_through(data_dir):
     path = _market_path(data_dir)
     if not path.is_file():
         return None
-    return expected_through(market.holidays(path), datetime.now(_INDIA))
+    return expected_through(
+        market.holidays(path), datetime.now(_INDIA), config_today_from()
+    )
 
 
 def data_status(data_dir):
