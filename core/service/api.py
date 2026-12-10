@@ -1,5 +1,6 @@
 """The door for the backend: sign-in, reads and commands on the accounts file,
-and the daily job (the pass lock, and the market file's seal, read only). From
+the daily job (the pass lock, and the market file's seal, read only), and the
+owner's strategy actions (the validation lock and progress file, read only). From
 the market file it also reads, read only, the Nifty index closes and the
 holidays; from the config, read only, the trading costs (only to upgrade the
 accounts file to layout 5).
@@ -22,6 +23,7 @@ from .auth import (
 )
 from .commands import create_account, delete_account
 from .jobs import catch_up_allowed, clear_stuck_run, jobs, run_pass_allowed
+from .strategy_actions import set_status, validation_allowed, validation_progress
 from .reads import (
     Invalid,
     NotFound,

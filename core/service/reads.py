@@ -112,10 +112,13 @@ def _users(conn, strategy_id, user):
 
 
 def _strategy_row(row):
-    """A strategy row as a dict, without the validation columns of layout 4."""
-    return {
+    """A strategy row as a dict, without the validation columns of layout 4;
+    active (layout 6) is true or false."""
+    result = {
         k: v for k, v in row._asdict().items() if k not in store.VALIDATION_COLUMNS
     }
+    result["active"] = bool(getattr(row, "active", 1))
+    return result
 
 
 def _validation(row):
@@ -158,8 +161,9 @@ def _strategy_dict(conn, row, user):
 
 
 def account_dict(conn, row, user, with_strategies=False):
-    """An account as list_accounts shows it (with its costs); get_account adds
-    its strategies."""
+    """An account as list_accounts shows it (with its costs and status_reason,
+    strategy_inactive for an account paused because its strategy is no longer
+    supported); get_account adds its strategies."""
     latest = store.latest_daily(conn, row.account_id)
     links = store.account_strategies(conn, row.account_id)
     result = {
@@ -167,6 +171,7 @@ def account_dict(conn, row, user, with_strategies=False):
         "name": row.name,
         "mode": row.mode,
         "status": row.status,
+        "status_reason": getattr(row, "status_reason", None),
         "start_date": row.start_date,
         "start_capital": row.start_capital,
         "risk_per_trade_pct": row.risk_per_trade_pct,
@@ -202,6 +207,7 @@ def account_dict(conn, row, user, with_strategies=False):
                         "approved_version": None,
                         "current_version": None,
                         "updated": None,
+                        "active": False,
                         "settings_changed": False,
                         "validation": None,
                         "accounts_using": [],

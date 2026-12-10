@@ -114,6 +114,11 @@ def create_account(
         strategy = store.strategy(conn, strategy_id)
         if strategy is None:
             raise NotFound("strategy_not_found", f"no strategy {strategy_id!r}")
+        if not getattr(strategy, "active", 1):
+            raise Refused(
+                "strategy_inactive",
+                f"{strategy.name} is no longer supported; choose another strategy",
+            )
         if mode == "paper" and strategy.backtest_status != "Approved":
             raise Refused(
                 "strategy_not_approved",
@@ -172,14 +177,19 @@ def create_account(
 
 def delete_account(data_dir, user, account_id):
     """Delete one of the user's accounts and its history; returns its id. The
-    user's last account cannot be deleted. Another user's account, and a
-    backtest account, are reported as unknown."""
+    user's last account cannot be deleted, except one paused because its
+    strategy is no longer supported (reason strategy_inactive). Another user's
+    account, and a backtest account, are reported as unknown."""
     with connect(data_dir) as conn:
         rows = own_accounts(conn, user)
         found = [row for row in rows if row.account_id == account_id]
         if not found:
             raise NotFound("account_not_found", f"no account {account_id!r}")
-        if len(rows) == 1:
+        inactive = (
+            found[0].status == "paused"
+            and getattr(found[0], "status_reason", None) == store.REASON_STRATEGY_INACTIVE
+        )
+        if len(rows) == 1 and not inactive:
             raise Refused("last_account", "the only account cannot be deleted")
         store.delete_account(conn, account_id)
         return account_id
