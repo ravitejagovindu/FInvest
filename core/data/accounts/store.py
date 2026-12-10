@@ -593,21 +593,24 @@ def refresh_strategy_version(conn, strategy_id, version):
     _in_transaction(conn, work)
 
 
-def save_validation(conn, strategy_id, version, verdict, figures):
+def save_validation(conn, strategy_id, version, verdict, figures, at=None):
     """Record a strategy's latest validation (layout 4).
 
     Writes validated_version, validation_verdict (Passed or Not passed),
-    validated_at (India time, to the second) and validation_figures (figures as
-    JSON text). Never changes a status or approved_version. An unknown strategy
+    validated_at and validation_figures (figures as JSON text). validated_at is
+    at when given (a validation recorded by hand), otherwise now (India time, to
+    the second). Never changes a status or approved_version. An unknown strategy
     or another verdict raises ValueError.
     """
     if verdict not in VALIDATION_VERDICTS:
         raise ValueError(f"verdict {verdict!r} is not one of {list(VALIDATION_VERDICTS)}")
+    now = _stamp()
     values = {
         "strategy_id": strategy_id,
         "version": version,
         "verdict": verdict,
-        "at": _stamp(),
+        "at": now if at is None else at,
+        "updated": now,
         "figures": json.dumps(figures),
     }
 
@@ -617,7 +620,7 @@ def save_validation(conn, strategy_id, version, verdict, figures):
         conn.execute(
             "UPDATE strategies SET validated_version = :version, "
             "validation_verdict = :verdict, validated_at = :at, "
-            "validation_figures = :figures, updated = :at "
+            "validation_figures = :figures, updated = :updated "
             "WHERE strategy_id = :strategy_id",
             values,
         )
