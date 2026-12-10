@@ -66,7 +66,7 @@ def validate_strategy(strategy_id, backtest_dir, live_dir, runs=None, config_pat
     if not live_file.is_file():
         raise CannotStart(f"there is no accounts file at {live_file}")
     with closing(
-        store.open_store(live_file, layout=store.LAYOUT_VALIDATION, costs=live_costs)
+        store.open_store(live_file, layout=store.LAYOUT_USERS, costs=live_costs)
     ) as conn:
         if store.strategy(conn, strategy_id) is None:
             raise CannotStart(f"the live accounts file has no row for {strategy_id!r}")
@@ -123,7 +123,7 @@ def validate_strategy(strategy_id, backtest_dir, live_dir, runs=None, config_pat
         "reason": reason,
     }
     with closing(
-        store.open_store(live_file, layout=store.LAYOUT_VALIDATION, costs=live_costs)
+        store.open_store(live_file, layout=store.LAYOUT_USERS, costs=live_costs)
     ) as conn:
         store.save_validation(conn, strategy_id, version, verdict, figures)
     return {"strategy_id": strategy_id, "version": version, "verdict": verdict, "figures": figures}

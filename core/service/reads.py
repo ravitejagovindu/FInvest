@@ -10,7 +10,7 @@ from core.data.accounts import store
 from core.data.market import reader as market
 
 # The layout the door opens the live accounts file with.
-LAYOUT = 4
+LAYOUT = 5
 
 _INDIA = timezone(timedelta(hours=5, minutes=30))
 # India time from which today's session counts as due: the ingestor's today_from

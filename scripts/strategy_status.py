@@ -5,7 +5,7 @@ python -m scripts.strategy_status --data-dir <folder> --strategy <id>
 python -m scripts.strategy_status --data-dir <folder> --strategy <id>
     --record-validation <file>
 
-Opens the accounts file with layout 4, saves the strategy's row from its
+Opens the accounts file with layout 5, saves the strategy's row from its
 description, then sets the statuses given (Not started, Testing or Approved).
 A backtest status of Approved is refused unless the row's latest validation
 Passed for its current settings (validated_version equals current_version).
@@ -204,7 +204,7 @@ def main(argv=None):
     info = known[args.strategy]
     try:
         with closing(
-            store.open_store(data_dir / "accounts.db", layout=4, costs=config_costs)
+            store.open_store(data_dir / "accounts.db", layout=5, costs=config_costs)
         ) as conn:
             store.save_strategy(
                 conn,

@@ -12,6 +12,10 @@ With --account, only that account is processed (its missing loaded days, in
 order); proposals already stored for a day are reused. An unknown, backtest or
 not-active account exits 2.
 
+Each account's fills and sells use its own costs (layout 5); at the start of
+each pass the cost defaults are refreshed from the config's [costs]. Backtests
+keep the config's costs.
+
 The runner is the only writer of account_failures.json next to accounts.db: one
 entry per account that failed, {account_id, session, reason, at}. A failure
 writes the account's entry; a day saved removes it.
@@ -139,7 +143,9 @@ def main(argv=None):
     }
     universe = dict(cfg["universe"])
     failures = Failures(data_dir / FAILURES_FILE)
-    with closing(store.open_store(data_dir / "accounts.db", layout=4)) as conn:
+    with closing(
+        store.open_store(data_dir / "accounts.db", layout=5, costs=settings["costs"])
+    ) as conn:
         if args.account is not None:
             refusal = _account_refusal(conn, args.account)
             if refusal:
@@ -165,13 +171,16 @@ def run(conn, market, settings, universe, failures=None, only=None):
 
     An account that fails on a session saves nothing for it and is stopped for
     this pass; its later sessions are neither attempted nor marked. job_runs is
-    only read. First, each strategy's current version is refreshed in the
-    strategies table (a strategy with no row there is left alone).
+    only read. First, the cost defaults are set to settings["costs"] (the
+    config's), and each strategy's current version is refreshed in the
+    strategies table (a strategy with no row there is left alone). Each
+    account's day uses the account's own costs.
 
     With only (an account id), just that account is processed, and a strategy
     that already has proposals stored for a session does not propose again.
     """
     failures = failures or Failures(None)
+    store.save_cost_defaults(conn, settings["costs"])
     for sid, strategy in _STRATEGIES.items():
         store.refresh_strategy_version(
             conn, sid, strategies_info.describe(strategy)["version"]
@@ -264,8 +273,12 @@ def _propose(conn, session, strategy_ids, market, universe, reuse=False):
 
 
 def _run_account_day(conn, account, session, proposals, exit_settings, settings, market):
-    """One account's session: load its state, run the Engine, save the day."""
+    """One account's session: load its state, run the Engine with the account's
+    own costs, save the day."""
     account_id = account["account_id"]
+    own_costs = store.account_costs(account)
+    if own_costs is not None:
+        settings = {**settings, "costs": own_costs}
     positions = [row._asdict() for row in store.open_positions(conn, account_id)]
     tickets = [row._asdict() for row in store.pending_tickets(conn, account_id)]
     latest = store.latest_daily(conn, account_id)
