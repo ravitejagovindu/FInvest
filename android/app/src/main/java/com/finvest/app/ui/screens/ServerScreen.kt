@@ -37,19 +37,18 @@ import com.finvest.app.ui.theme.FTheme
 import com.finvest.app.ui.theme.FType
 
 /**
- * The server address (host and port) and the optional key. On first launch it is the only screen;
- * later it opens from Profile, Settings, Server.
+ * The server address (host and port). On first launch it is the only screen; later it opens from
+ * Profile, Settings, Server, or from the sign-in screen.
  */
 @Composable
 fun ServerScreen(vm: AppViewModel, firstLaunch: Boolean, onDone: () -> Unit) {
     val c = FTheme.colors
     val settings by vm.settings.collectAsStateWithLifecycle()
     var address by rememberSaveable { mutableStateOf(settings?.address.orEmpty()) }
-    var key by rememberSaveable { mutableStateOf(settings?.key.orEmpty()) }
     var problem by rememberSaveable { mutableStateOf<String?>(null) }
 
     fun save() {
-        problem = vm.saveServer(address, key)
+        problem = vm.saveServer(address)
         if (problem == null) onDone()
     }
 
@@ -70,15 +69,12 @@ fun ServerScreen(vm: AppViewModel, firstLaunch: Boolean, onDone: () -> Unit) {
                     LabeledField("Server address", address, { address = it; problem = null }, placeholder = "name:8000", keyboard = KeyboardType.Uri)
                     problem?.let { StatusBanner("Check the address.", it, c.loss) }
                     PrimaryButton("Save", ::save, Modifier.padding(top = 8.dp), enabled = address.isNotBlank())
-                    Text("The key can be added later in Profile, Settings.", style = FType.label, color = c.muted)
                 }
             }
         }
     } else {
         PageFrame("Server", onBack = onDone, footer = { PrimaryButton("Save", ::save, enabled = address.isNotBlank()) }) {
             LabeledField("Server address", address, { address = it; problem = null }, placeholder = "name:8000", keyboard = KeyboardType.Uri)
-            LabeledField("Key", key, { key = it }, placeholder = "Optional", secret = true)
-            Text("When the key is set, every request sends it in the X-API-Key header.", style = FType.label, color = c.muted)
             problem?.let { StatusBanner("Check the address.", it, c.loss) }
         }
     }

@@ -7,8 +7,37 @@ import retrofit2.http.POST
 import retrofit2.http.Path
 import retrofit2.http.Query
 
-/** The backend's APIs: the 11 of phase 9b, the daily job and catch-up of phase 9d, and performance (9e). */
+/**
+ * The backend's APIs: the 11 of phase 9b, the daily job and catch-up of phase 9d, performance (9e),
+ * and sign-in with the cost defaults (phase 12). Every API except register, login and reset-password
+ * needs the bearer token, which the client adds.
+ */
 interface FinvestApi {
+    @POST("register")
+    suspend fun register(@Body body: RegisterRequest): SignedIn
+
+    @POST("login")
+    suspend fun login(@Body body: LoginRequest): SignedIn
+
+    @POST("reset-password")
+    suspend fun resetPassword(@Body body: ResetPasswordRequest): PasswordReset
+
+    @POST("logout")
+    suspend fun logout(): LoggedOut
+
+    @GET("me")
+    suspend fun me(): User
+
+    @POST("change-password")
+    suspend fun changePassword(@Body body: ChangePasswordRequest): User
+
+    /** Owner only: a new password and recovery code for a user. */
+    @POST("users/{username}/reset")
+    suspend fun resetUser(@Path("username") username: String): UserReset
+
+    @GET("cost-defaults")
+    suspend fun costDefaults(): Costs
+
     @GET("accounts")
     suspend fun accounts(): List<Account>
 

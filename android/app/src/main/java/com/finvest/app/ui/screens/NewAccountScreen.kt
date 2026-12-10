@@ -22,9 +22,11 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -37,6 +39,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.finvest.app.net.ApiClient
+import com.finvest.app.net.Costs
 import com.finvest.app.net.NewAccountRequest
 import com.finvest.app.ui.AppViewModel
 import com.finvest.app.ui.components.AccentBrush
@@ -47,15 +50,17 @@ import com.finvest.app.ui.components.FIcons
 import com.finvest.app.ui.components.LabeledField
 import com.finvest.app.ui.components.PageFrame
 import com.finvest.app.ui.components.PrimaryButton
+import com.finvest.app.ui.components.SecondaryButton
 import com.finvest.app.ui.components.StatusBanner
 import com.finvest.app.ui.components.ValidationIcon
 import com.finvest.app.ui.theme.FShapes
 import com.finvest.app.ui.theme.FTheme
 import com.finvest.app.ui.theme.FType
+import com.finvest.app.util.CostFields
 import com.finvest.app.util.Format
 import kotlinx.coroutines.launch
 
-/** New account: Basics, Risk limits, Strategy, then Review and Create. */
+/** New account: Basics, Risk limits, Costs (pre-filled from GET /cost-defaults), Strategy, then Review and Create. */
 @Composable
 fun NewAccountScreen(vm: AppViewModel, onBack: () -> Unit, onCreated: () -> Unit) {
     val c = FTheme.colors
@@ -75,6 +80,25 @@ fun NewAccountScreen(vm: AppViewModel, onBack: () -> Unit, onCreated: () -> Unit
     val chosen = approved.firstOrNull { it.strategyId == strategyId } ?: approved.firstOrNull()
     var busy by rememberSaveable { mutableStateOf(false) }
     var refusal by rememberSaveable { mutableStateOf<String?>(null) }
+    // The Costs step: one text per cost, filled once from the defaults.
+    val costTexts = CostFields.FIELDS.mapIndexed { i, _ -> rememberSaveable("cost$i") { mutableStateOf("") } }
+    var defaults by remember { mutableStateOf<Costs?>(null) }
+    var costsFilled by rememberSaveable { mutableStateOf(false) }
+    var defaultsProblem by remember { mutableStateOf<String?>(null) }
+    var defaultsTry by remember { mutableIntStateOf(0) }
+    LaunchedEffect(defaultsTry) {
+        vm.costDefaults()
+            .onSuccess { d ->
+                defaults = d
+                defaultsProblem = null
+                if (!costsFilled) {
+                    CostFields.texts(d).forEachIndexed { i, text -> costTexts[i].value = text }
+                    costsFilled = true
+                }
+            }
+            .onFailure { defaultsProblem = ApiClient.failureOf(it).message }
+    }
+    val chosenCosts = CostFields.costs(costTexts.map { it.value })
 
     fun num(s: String) = s.trim().replace(",", "").toDoubleOrNull()
     val step1Ok = name.isNotBlank() && (num(money) ?: 0.0) > 0
@@ -82,23 +106,24 @@ fun NewAccountScreen(vm: AppViewModel, onBack: () -> Unit, onCreated: () -> Unit
     val canNext = when (step) {
         1 -> step1Ok
         2 -> step2Ok
-        3 -> chosen != null
+        3 -> chosenCosts != null
+        4 -> chosen != null
         else -> !busy
     }
     val back = { if (step == 1) onBack() else step -= 1 }
     BackHandler(onBack = back)
 
     val reduced = FTheme.reducedMotion
-    val progress by animateFloatAsState((minOf(step, 3) / 3f), if (reduced) tween(0) else spring(dampingRatio = 0.6f), label = "steps")
+    val progress by animateFloatAsState((minOf(step, STEPS) / STEPS.toFloat()), if (reduced) tween(0) else spring(dampingRatio = 0.6f), label = "steps")
 
     PageFrame(
         "New account",
         onBack = back,
         footer = {
             PrimaryButton(
-                when (step) { 3 -> "Review"; 4 -> if (busy) "Creating…" else "Create account"; else -> "Next" },
+                when (step) { STEPS -> "Review"; STEPS + 1 -> if (busy) "Creating…" else "Create account"; else -> "Next" },
                 onClick = {
-                    if (step < 4) {
+                    if (step <= STEPS) {
                         step += 1
                     } else {
                         val strategy = chosen ?: return@PrimaryButton
@@ -115,6 +140,7 @@ fun NewAccountScreen(vm: AppViewModel, onBack: () -> Unit, onCreated: () -> Unit
                                     maxTotalRiskPct = num(total) ?: 0.0,
                                     maxSectorPct = num(sector) ?: 0.0,
                                     strategyId = strategy.strategyId,
+                                    costs = chosenCosts,
                                 ),
                             ).onSuccess { onCreated() }
                                 .onFailure { refusal = ApiClient.failureOf(it).message; busy = false }
@@ -127,7 +153,7 @@ fun NewAccountScreen(vm: AppViewModel, onBack: () -> Unit, onCreated: () -> Unit
     ) {
         Column {
             Row(Modifier.fillMaxWidth()) {
-                Text(if (step < 4) "Step $step of 3" else "Review", style = FType.label.copy(fontWeight = FontWeight.Medium), color = c.muted, modifier = Modifier.weight(1f))
+                Text(if (step <= STEPS) "Step $step of $STEPS" else "Review", style = FType.label.copy(fontWeight = FontWeight.Medium), color = c.muted, modifier = Modifier.weight(1f))
                 Text("Locked once created", style = FType.label.copy(fontWeight = FontWeight.Medium), color = c.muted)
             }
             Box(Modifier.padding(top = 8.dp).fillMaxWidth().height(6.dp).clip(FShapes.pill).background(c.chip)) {
@@ -166,6 +192,20 @@ fun NewAccountScreen(vm: AppViewModel, onBack: () -> Unit, onCreated: () -> Unit
                         LabeledField("Maximum in one sector", sector, { sector = it }, unit = "%", keyboard = KeyboardType.Decimal)
                     }
                     3 -> {
+                        StepTitle("Costs")
+                        Text("Pre-filled with the standard costs. Each one can be changed.", style = FType.label.copy(fontWeight = FontWeight.Medium), color = c.muted)
+                        defaultsProblem?.let { message ->
+                            StatusBanner("Not loaded.", message, c.loss)
+                            SecondaryButton("Retry", { defaultsTry += 1 })
+                        }
+                        CostFields.FIELDS.forEachIndexed { i, field ->
+                            LabeledField(field.label, costTexts[i].value, { costTexts[i].value = it }, unit = field.unit, keyboard = KeyboardType.Decimal)
+                        }
+                        if (chosenCosts == null && costTexts.all { it.value.isNotBlank() }) {
+                            StatusBanner("Check the costs.", "Each cost is a number of 0 or more; a percentage is at most 100.", c.warn)
+                        }
+                    }
+                    4 -> {
                         StepTitle("Strategy")
                         Text("Only backtested strategies can be used.", style = FType.label.copy(fontWeight = FontWeight.Medium), color = c.muted)
                         if (approved.isEmpty()) {
@@ -200,6 +240,7 @@ fun NewAccountScreen(vm: AppViewModel, onBack: () -> Unit, onCreated: () -> Unit
                             ReviewRow("Maximum holdings", hold.trim())
                             ReviewRow("Maximum total risk", "${total.trim()}%")
                             ReviewRow("Maximum in one sector", "${sector.trim()}%")
+                            ReviewRow("Costs", costsWords(chosenCosts, defaults))
                             ReviewRow("Strategy", chosen?.name ?: Format.DASH)
                             Text("These settings can’t be changed after the account is created.", style = FType.label.copy(fontWeight = FontWeight.Medium), color = c.muted, modifier = Modifier.padding(top = 12.dp))
                         }
@@ -208,6 +249,21 @@ fun NewAccountScreen(vm: AppViewModel, onBack: () -> Unit, onCreated: () -> Unit
                 }
             }
         }
+    }
+}
+
+/** The steps before Review: Basics, Risk limits, Costs, Strategy. */
+private const val STEPS = 4
+
+/** The Review line for the costs: "Standard" when they equal the defaults, else how many were changed. */
+private fun costsWords(chosen: Costs?, defaults: Costs?): String {
+    if (chosen == null) return Format.DASH
+    if (defaults == null) return "As typed"
+    val n = CostFields.changed(chosen, defaults)
+    return when (n) {
+        0 -> "Standard"
+        1 -> "1 changed"
+        else -> "$n changed"
     }
 }
 

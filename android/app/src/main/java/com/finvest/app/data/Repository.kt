@@ -2,12 +2,15 @@ package com.finvest.app.data
 
 import com.finvest.app.net.Account
 import com.finvest.app.net.ApiClient
+import com.finvest.app.net.ChangePasswordRequest
 import com.finvest.app.net.ClosedTrade
+import com.finvest.app.net.Costs
 import com.finvest.app.net.DailyValue
 import com.finvest.app.net.DataStatus
 import com.finvest.app.net.FinvestApi
 import com.finvest.app.net.JobRun
 import com.finvest.app.net.Jobs
+import com.finvest.app.net.LoggedOut
 import com.finvest.app.net.NewAccountRequest
 import com.finvest.app.net.Performance
 import com.finvest.app.net.Position
@@ -15,6 +18,8 @@ import com.finvest.app.net.Started
 import com.finvest.app.net.StrategyDetail
 import com.finvest.app.net.StrategySummary
 import com.finvest.app.net.Suggestion
+import com.finvest.app.net.User
+import com.finvest.app.net.UserReset
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
@@ -56,7 +61,7 @@ class Repository(private val saveCurrent: suspend (String?) -> Unit) {
     private var api: FinvestApi? = null
     private var preferredId: String? = null
 
-    /** A new server address or key: forget the old data. */
+    /** A new server address or sign-in: forget the old data. */
     fun connect(newApi: FinvestApi?, storedAccountId: String?) {
         api = newApi
         preferredId = storedAccountId
@@ -171,6 +176,22 @@ class Repository(private val saveCurrent: suspend (String?) -> Unit) {
 
     /** POST /accounts/{id}/catch-up: starts a catch-up pass for one account. */
     suspend fun catchUp(accountId: String): Result<Started> = call { it.catchUp(accountId) }
+
+    /** GET /me: the signed-in user. */
+    suspend fun me(): Result<User> = call { it.me() }
+
+    /** GET /cost-defaults: the costs a new account starts with. */
+    suspend fun costDefaults(): Result<Costs> = call { it.costDefaults() }
+
+    /** POST /change-password: the user's other sessions end. */
+    suspend fun changePassword(old: String, new: String): Result<User> =
+        call { it.changePassword(ChangePasswordRequest(old, new)) }
+
+    /** POST /logout: ends this phone's session on the server. */
+    suspend fun logout(): Result<LoggedOut> = call { it.logout() }
+
+    /** POST /users/{username}/reset (owner only). */
+    suspend fun resetUser(username: String): Result<UserReset> = call { it.resetUser(username) }
 
     /** The block's result, or null when it fails (a cancellation still cancels). */
     private suspend fun <T> optional(block: suspend () -> T): T? = try {

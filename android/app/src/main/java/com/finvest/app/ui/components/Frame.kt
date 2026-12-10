@@ -77,16 +77,16 @@ fun AccountChip(name: String, mode: String?, onClick: () -> Unit, modifier: Modi
     }
 }
 
-/** The 62px top bar: account chip on the left, avatar on the right. */
+/** The 62px top bar: account chip on the left, avatar (the user's initial) on the right. */
 @Composable
-fun TopBar(accountName: String, mode: String?, onSwitch: () -> Unit, onProfile: () -> Unit) {
+fun TopBar(accountName: String, mode: String?, letter: String, onSwitch: () -> Unit, onProfile: () -> Unit) {
     Row(
         Modifier.fillMaxWidth().height(62.dp).padding(start = 16.dp, end = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         AccountChip(accountName, mode, onSwitch, Modifier.weight(1f, fill = false))
         Spacer(Modifier.weight(1f))
-        Avatar("R", onProfile)
+        Avatar(letter, onProfile)
     }
 }
 
