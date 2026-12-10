@@ -20,6 +20,7 @@ import com.finvest.app.ui.components.ModeBadge
 import com.finvest.app.ui.theme.FTheme
 import com.finvest.app.ui.theme.FType
 import com.finvest.app.util.Format
+import com.finvest.app.util.StrategyWords
 
 /** The account switcher: every account the API returns, then "+ New account". */
 @Composable
@@ -41,7 +42,7 @@ fun AccountSwitcherSheet(data: AppData, onPick: (String) -> Unit, onNew: () -> U
                             Text(a.name, style = FType.symbol.copy(fontSize = FType.symbol.fontSize * 1.03f), color = c.text)
                             ModeBadge(a.mode)
                         }
-                        Text("${statusWord(a.status)} · ${a.openPositionCount} open", style = FType.label.copy(fontWeight = FontWeight.Medium), color = c.muted)
+                        Text("${statusWord(a.status, a.statusReason)} · ${a.openPositionCount} open", style = FType.label.copy(fontWeight = FontWeight.Medium), color = c.muted)
                     }
                     AccountFigures(a)
                 }
@@ -63,4 +64,4 @@ fun AccountFigures(a: Account) {
     }
 }
 
-fun statusWord(status: String) = Format.words(status)
+fun statusWord(status: String, reason: String? = null) = StrategyWords.accountStatus(status, reason)

@@ -1,6 +1,8 @@
 package com.finvest.app.ui.screens
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -13,6 +15,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.Stable
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -23,11 +27,18 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.finvest.app.net.ApiClient
 import com.finvest.app.net.StrategyDetail
 import com.finvest.app.net.Validation
+import com.finvest.app.net.ValidationStatus
 import com.finvest.app.ui.AppViewModel
+import com.finvest.app.ui.components.ChoiceChip
 import com.finvest.app.ui.components.FCard
+import com.finvest.app.ui.components.FSheet
+import com.finvest.app.ui.components.LimitBar
+import com.finvest.app.ui.components.PrimaryButton
+import com.finvest.app.ui.components.SecondaryButton
 import com.finvest.app.ui.components.FIcon
 import com.finvest.app.ui.components.FIcons
 import com.finvest.app.ui.components.FactTile
@@ -45,12 +56,21 @@ import com.finvest.app.ui.components.pill
 import com.finvest.app.ui.theme.FTheme
 import com.finvest.app.ui.theme.FType
 import com.finvest.app.util.Format
+import com.finvest.app.util.StrategyWords
 import com.finvest.app.util.ValidationWords
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
-/** The strategy page: name, rhythm, backtest and paper status, description, accounts using it. */
+/**
+ * The strategy page: name, rhythm, backtest and paper status, description, accounts using it; for the
+ * owner also Backtest and validate (with its progress) and Set status.
+ */
 @Composable
 fun StrategyPage(vm: AppViewModel, strategyId: String, onBack: () -> Unit, onAccount: (String) -> Unit) {
     val c = FTheme.colors
+    val me by vm.me.collectAsStateWithLifecycle()
     var detail by remember { mutableStateOf<StrategyDetail?>(null) }
     var failure by remember { mutableStateOf<ApiClient.Failure?>(null) }
     var attempt by remember { mutableIntStateOf(0) }
@@ -72,6 +92,9 @@ fun StrategyPage(vm: AppViewModel, strategyId: String, onBack: () -> Unit, onAcc
                 val style = FType.label.copy(fontSize = FType.label.fontSize * 1.04f, fontWeight = FontWeight.Bold)
                 s.frequency?.let { Text(it, style = style, color = c.accentInk, modifier = Modifier.goldPill().padding(horizontal = 12.dp, vertical = 6.dp)) }
                 Text("Paper · ${s.paperStatus ?: Format.DASH}", style = style, color = c.heroInk, modifier = Modifier.pill(c.heroInk.copy(alpha = 0.12f)).padding(horizontal = 12.dp, vertical = 6.dp))
+                if (!s.active) {
+                    Text(StrategyWords.INACTIVE, style = style, color = c.heroInk2, modifier = Modifier.pill(c.heroInk.copy(alpha = 0.12f)).padding(horizontal = 12.dp, vertical = 6.dp))
+                }
             }
         }
         if (s.settingsChanged) {
@@ -81,7 +104,13 @@ fun StrategyPage(vm: AppViewModel, strategyId: String, onBack: () -> Unit, onAcc
             Text("How it works", style = FType.label, color = c.muted)
             Text(s.description ?: Format.DASH, style = FType.body.copy(fontSize = FType.value.fontSize, fontWeight = FontWeight.SemiBold), color = c.text, modifier = Modifier.padding(top = 3.dp))
         }
+        if (!s.active) {
+            StatusBanner("Inactive.", "This strategy is no longer in the code. It cannot be validated or have its status set.", c.muted, Modifier.fillMaxWidth())
+        }
         ValidationCard(s.validation)
+        if (me?.isOwner == true && s.active) {
+            OwnerActions(vm, s, onChanged = { attempt++ })
+        }
         SectionHeader("Used by", if (s.accountsUsing.isEmpty()) null else "Tap to open the account")
         if (s.accountsUsing.isEmpty()) {
             Text("No account uses it yet.", style = FType.label.copy(fontWeight = FontWeight.Medium), color = c.muted, modifier = Modifier.padding(horizontal = 4.dp))
@@ -168,5 +197,215 @@ private fun ValidationCard(v: Validation?) {
             Text(it, style = FType.body.copy(fontWeight = FontWeight.SemiBold), color = c.text, modifier = Modifier.padding(top = 10.dp))
         }
         Text(ValidationWords.inSample(f?.inSample), style = muted, color = c.muted, modifier = Modifier.padding(top = 10.dp))
+    }
+}
+
+/** GET /strategies/{id}/validation for the page, the start, and refreshing every few seconds while it runs. */
+@Stable
+class ValidationHolder(
+    private val vm: AppViewModel,
+    private val strategyId: String,
+    private val scope: CoroutineScope,
+    private val onChanged: () -> Unit,
+) {
+    var status by mutableStateOf<ValidationStatus?>(null)
+        private set
+    /** True from a start (or from opening the page during a run) until the run has ended. */
+    var watching by mutableStateOf(false)
+        private set
+    var busy by mutableStateOf(false)
+        private set
+    /** The backend's message when the start was refused. */
+    var actionError by mutableStateOf<String?>(null)
+        private set
+    private var watcher: Job? = null
+
+    /** A validation runs (any strategy's), or one was just started and has not ended yet. */
+    val running: Boolean get() = watching || status?.running == true
+
+    suspend fun load(): ValidationStatus? {
+        val result = vm.validation(strategyId)
+        result.onSuccess { status = it }
+        return result.getOrNull()
+    }
+
+    /** POST validate; on success, refresh every few seconds until the run ends. */
+    fun start() {
+        if (busy || running) return
+        busy = true
+        actionError = null
+        scope.launch {
+            vm.validate(strategyId)
+                .onSuccess { watch() }
+                .onFailure { actionError = ApiClient.failureOf(it).message; load() }
+            busy = false
+        }
+    }
+
+    fun watch() {
+        watcher?.cancel()
+        watching = true
+        watcher = scope.launch {
+            var seen = false
+            var polls = 0
+            try {
+                while (true) {
+                    delay(StrategyWords.POLL_SECONDS * 1000)
+                    polls++
+                    val now = load() ?: continue
+                    if (now.running && !seen) {
+                        seen = true
+                        onChanged() // the backtest status is now Testing
+                    }
+                    if (!StrategyWords.keepPolling(now.running, seen, polls)) break
+                }
+            } finally {
+                watching = false
+            }
+            onChanged()
+            vm.refresh()
+        }
+    }
+}
+
+@Composable
+private fun rememberValidation(vm: AppViewModel, strategyId: String, onChanged: () -> Unit): ValidationHolder {
+    val scope = rememberCoroutineScope()
+    val holder = remember(strategyId) { ValidationHolder(vm, strategyId, scope, onChanged) }
+    LaunchedEffect(strategyId) {
+        if (holder.load()?.running == true) holder.watch()
+    }
+    return holder
+}
+
+/** Owner only: Backtest and validate with its progress, and Set status. */
+@Composable
+private fun OwnerActions(vm: AppViewModel, s: StrategyDetail, onChanged: () -> Unit) {
+    val c = FTheme.colors
+    val scope = rememberCoroutineScope()
+    val h = rememberValidation(vm, s.strategyId, onChanged)
+    var confirmRun by remember { mutableStateOf(false) }
+    var approving by remember { mutableStateOf(false) }
+    var statusBusy by remember { mutableStateOf(false) }
+    var statusError by remember { mutableStateOf<String?>(null) }
+    val muted = FType.label.copy(fontWeight = FontWeight.Medium)
+
+    fun send(backtest: String?, paper: String?) {
+        if (statusBusy) return
+        statusBusy = true
+        statusError = null
+        scope.launch {
+            vm.setStatus(s.strategyId, backtest, paper)
+                .onSuccess { onChanged() }
+                .onFailure { statusError = ApiClient.failureOf(it).message }
+            statusBusy = false
+        }
+    }
+
+    SectionHeader("Backtest and validate", "Owner only")
+    FCard(Modifier.fillMaxWidth()) {
+        val p = h.status?.progress
+        val ours = p != null && (h.running && !StrategyWords.ended(p))
+        when {
+            ours -> {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    LiveDot(c.accent, 10.dp)
+                    Text(p.step ?: "Starting", style = FType.value.copy(fontSize = FType.body.fontSize), color = c.text, modifier = Modifier.weight(1f))
+                    StatusChip("Running", c.accent)
+                }
+                StrategyWords.fraction(p)?.let { LimitBar(it, c.accent, Modifier.padding(top = 12.dp)) }
+                StrategyWords.started(p)?.let { Text(it, style = muted, color = c.muted, modifier = Modifier.padding(top = 8.dp)) }
+                Text("Refreshing every few seconds until it ends.", style = muted, color = c.muted, modifier = Modifier.padding(top = 4.dp))
+            }
+            h.running -> {
+                Text(
+                    if (h.watching && h.status?.running != true) "Starting the validation…" else "A validation of another strategy is running.",
+                    style = muted, color = c.muted,
+                )
+            }
+            else -> {
+                Text(
+                    "Runs the backtest on the years it was tuned on and the years after, then the random runs, and checks the gates. The result shows in the Validation card.",
+                    style = muted, color = c.muted,
+                )
+                if (p != null && StrategyWords.ended(p)) {
+                    val failed = StrategyWords.failed(p)
+                    StatusBanner(
+                        if (failed) "Failed." else "Finished.",
+                        StrategyWords.endLine(p) + (StrategyWords.started(p)?.let { " $it." } ?: ""),
+                        if (failed) c.loss else c.gain,
+                        Modifier.fillMaxWidth().padding(top = 10.dp),
+                    )
+                }
+            }
+        }
+    }
+    h.actionError?.let { StatusBanner("Not started.", it, c.loss, Modifier.fillMaxWidth()) }
+    PrimaryButton(
+        if (h.running) "Validation running…" else "Backtest and validate",
+        { confirmRun = true },
+        enabled = !h.running && !h.busy,
+    )
+
+    SectionHeader("Set status", "Owner only")
+    FCard(Modifier.fillMaxWidth()) {
+        StatusPicker("Backtest", s.backtestStatus, statusBusy) { chosen ->
+            if (chosen == StrategyWords.APPROVED) approving = true else send(chosen, null)
+        }
+        Box(Modifier.fillMaxWidth().padding(vertical = 12.dp).height(1.dp).background(c.line))
+        StatusPicker("Paper", s.paperStatus, statusBusy) { chosen -> send(null, chosen) }
+    }
+    statusError?.let { StatusBanner("Not set.", it, c.loss, Modifier.fillMaxWidth()) }
+
+    if (confirmRun) {
+        FSheet({ confirmRun = false }) {
+            Text("Backtest and validate?", style = FType.sectionTitle.copy(fontSize = FType.sectionTitle.fontSize * 1.25f), color = c.text)
+            Text(
+                "This can take a long time: two backtests and the random runs. The page shows its progress, and you can leave it meanwhile. The backtest status becomes Testing until it is approved again.",
+                style = FType.body.copy(fontSize = FType.body.fontSize * 0.93f), color = c.muted,
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                SecondaryButton("Cancel", { confirmRun = false }, Modifier.weight(1f))
+                PrimaryButton("Start", { confirmRun = false; h.start() }, Modifier.weight(1f), enabled = !h.running && !h.busy)
+            }
+        }
+    }
+    if (approving) {
+        val v = s.validation
+        FSheet({ approving = false }) {
+            Text("Approve the backtest?", style = FType.sectionTitle.copy(fontSize = FType.sectionTitle.fontSize * 1.25f), color = c.text)
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                if (v != null) {
+                    StatusChip(ValidationWords.chip(v), if (v.verdict == ValidationWords.PASSED) c.gain else c.loss)
+                    Text(ValidationWords.validatedAt(v.at), style = muted, color = c.muted)
+                } else {
+                    StatusChip("Not validated", c.muted)
+                }
+            }
+            Text(
+                StrategyWords.approveVerdict(v),
+                style = FType.body.copy(fontSize = FType.body.fontSize * 0.93f, fontWeight = FontWeight.SemiBold),
+                color = if (StrategyWords.approvable(v)) c.text else c.warn,
+            )
+            Text("New paper accounts can use it once approved.", style = FType.body.copy(fontSize = FType.body.fontSize * 0.93f), color = c.muted)
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                SecondaryButton("Cancel", { approving = false }, Modifier.weight(1f))
+                PrimaryButton("Approve", { approving = false; send(StrategyWords.APPROVED, null) }, Modifier.weight(1f), enabled = !statusBusy)
+            }
+        }
+    }
+}
+
+/** One status picker: its label and the three statuses as choice chips, the current one selected. */
+@Composable
+private fun StatusPicker(label: String, current: String?, busy: Boolean, onPick: (String) -> Unit) {
+    val c = FTheme.colors
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(label, style = FType.label, color = c.muted)
+        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            StrategyWords.STATUSES.forEach { status ->
+                ChoiceChip(status, status == current, { if (status != current) onPick(status) }, enabled = !busy)
+            }
+        }
     }
 }

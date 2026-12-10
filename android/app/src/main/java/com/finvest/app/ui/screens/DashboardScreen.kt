@@ -48,6 +48,7 @@ import com.finvest.app.ui.theme.FType
 import com.finvest.app.ui.theme.Tokens
 import com.finvest.app.util.Figures
 import com.finvest.app.util.Format
+import com.finvest.app.util.StrategyWords
 import java.time.LocalDate
 import java.time.ZoneId
 
@@ -71,6 +72,7 @@ fun DashboardScreen(data: AppData, vm: AppViewModel, onPositions: (Int) -> Unit)
         }
         data.failure?.let { FailureCard(it.message, it.network, vm::refresh) }
         if (account == null) return@TabBody
+        if (StrategyWords.inactive(account)) InactiveAccountBanner(Modifier.rise())
         val perf = data.performance
 
         // ---------- the Value hero ----------

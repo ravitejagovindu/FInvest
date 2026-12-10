@@ -37,6 +37,9 @@ object FIcons {
     const val CLOCK = "M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM12 7.5V12l3 2"
     const val DASH = "M7 12h10"
 
+    // Refresh (phase 13, the Strategies header), in the same 24px stroke style.
+    const val REFRESH = "M20 12a8 8 0 1 1-2.34-5.66M20 4v5h-5"
+
     // Empty-state pictures used by the prototype.
     const val SWAP = "M7 4L3 8l4 4M3 8h14M17 20l4-4-4-4M21 16H7"
 

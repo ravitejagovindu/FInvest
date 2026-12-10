@@ -22,8 +22,10 @@ import com.finvest.app.net.ResetPasswordRequest
 import com.finvest.app.net.SignedIn
 import com.finvest.app.net.Started
 import com.finvest.app.net.StrategyDetail
+import com.finvest.app.net.StrategySummary
 import com.finvest.app.net.User
 import com.finvest.app.net.UserReset
+import com.finvest.app.net.ValidationStatus
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -163,4 +165,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     suspend fun clearStuck(): Result<List<JobRun>> = repository.clearStuck()
 
     suspend fun catchUp(accountId: String): Result<Started> = repository.catchUp(accountId)
+
+    suspend fun refreshStrategies(): Result<List<StrategySummary>> = repository.refreshStrategies()
+
+    suspend fun validate(strategyId: String): Result<Started> = repository.validate(strategyId)
+
+    suspend fun validation(strategyId: String): Result<ValidationStatus> = repository.validation(strategyId)
+
+    suspend fun setStatus(strategyId: String, backtest: String? = null, paper: String? = null): Result<StrategyDetail> =
+        repository.setStatus(strategyId, backtest, paper)
 }

@@ -9,8 +9,8 @@ import retrofit2.http.Query
 
 /**
  * The backend's APIs: the 11 of phase 9b, the daily job and catch-up of phase 9d, performance (9e),
- * and sign-in with the cost defaults (phase 12). Every API except register, login and reset-password
- * needs the bearer token, which the client adds.
+ * sign-in with the cost defaults (phase 12), and the strategy actions (phase 13). Every API except
+ * register, login and reset-password needs the bearer token, which the client adds.
  */
 interface FinvestApi {
     @POST("register")
@@ -64,6 +64,22 @@ interface FinvestApi {
 
     @GET("strategies/{id}")
     suspend fun strategy(@Path("id") strategyId: String): StrategyDetail
+
+    /** Runs the register step on the server, then returns the strategies as GET /strategies. */
+    @POST("strategies/refresh")
+    suspend fun refreshStrategies(): List<StrategySummary>
+
+    /** Owner only: starts a backtest and validation in the background (202). */
+    @POST("strategies/{id}/validate")
+    suspend fun validate(@Path("id") strategyId: String): Started
+
+    /** Owner only: the validation's progress. */
+    @GET("strategies/{id}/validation")
+    suspend fun validation(@Path("id") strategyId: String): ValidationStatus
+
+    /** Owner only: sets the backtest and/or paper status; returns the strategy. */
+    @POST("strategies/{id}/status")
+    suspend fun setStatus(@Path("id") strategyId: String, @Body body: StatusRequest): StrategyDetail
 
     @GET("status")
     suspend fun status(): DataStatus
