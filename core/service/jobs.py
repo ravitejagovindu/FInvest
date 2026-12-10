@@ -26,6 +26,12 @@ def _seal(data_dir):
     return market.sealed_through(Path(data_dir) / "market.db")
 
 
+def _surveillance_through(data_dir):
+    """The date of the latest complete surveillance snapshot, or None."""
+    found = market.surveillance_latest(Path(data_dir) / "market.db")
+    return None if found is None else found[0]
+
+
 def _run_dict(row):
     return {field: getattr(row, field) for field in _RUN_FIELDS}
 
@@ -99,6 +105,7 @@ def jobs(data_dir, user, limit=10):
             "running": running,
             "stuck": in_progress and not running,
             "loaded_through": _seal(data_dir),
+            "surveillance_through": _surveillance_through(data_dir),
             "runs": [_run_dict(row) for row in rows[:limit]],
             "accounts": accounts,
         }
