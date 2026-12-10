@@ -155,9 +155,10 @@ data class ValidationBaseline(
     @SerialName("runs") val runs: Int,
 )
 
-/** The saved validation_figures (statistics design, section 9). */
+/** The saved validation_figures (statistics design, sections 9 and 10a; overridden: recorded by hand). */
 @Serializable
 data class ValidationFigures(
+    @SerialName("overridden") val overridden: Boolean = false,
     @SerialName("windows") val windows: ValidationWindows?,
     @SerialName("runs") val runs: Int?,
     @SerialName("gates") val gates: List<ValidationGate> = emptyList(),

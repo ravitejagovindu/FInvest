@@ -32,6 +32,20 @@ object ValidationWords {
         else -> ValidationState.NOT_PASSED
     }
 
+    const val JUDGED_ON = "Judged on"
+    const val BASELINE_NOT_RUN = "Random baseline · not run"
+
+    /** True when the owner recorded the result by hand (statistics design, section 10a). */
+    fun overridden(validation: Validation?): Boolean = validation?.figures?.overridden == true
+
+    /** The chip's words: the verdict, with " · overridden" for a result recorded by hand. */
+    fun chip(validation: Validation): String =
+        if (overridden(validation)) "${validation.verdict} · overridden" else validation.verdict
+
+    /** An overridden result with no random baseline gate stored shows the muted "not run" row. */
+    fun baselineNotRun(validation: Validation): Boolean =
+        overridden(validation) && validation.figures?.gates.orEmpty().none { it.gate == "random_baseline" }
+
     /** The gate's name in plain words. */
     fun gateName(gate: String): String = when (gate) {
         "enough_trades" -> "Enough trades"
