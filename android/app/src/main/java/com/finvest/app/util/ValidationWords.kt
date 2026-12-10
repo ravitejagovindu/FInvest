@@ -1,0 +1,106 @@
+package com.finvest.app.util
+
+import com.finvest.app.net.ValidationBaseline
+import com.finvest.app.net.ValidationGate
+import com.finvest.app.net.Validation
+import kotlin.math.ceil
+
+/** Where a strategy stands with its latest validation (statistics design, section 10). */
+enum class ValidationState(val word: String) {
+    /** Passed for the current settings: a tick in a circle, gain. */
+    PASSED("Passed"),
+
+    /** Not passed for the current settings: a cross in a circle, loss. */
+    NOT_PASSED("Not passed"),
+
+    /** Passed or not, but for older settings: a clock, warn. */
+    OLDER("Validated for older settings"),
+
+    /** Nothing saved: a dash, muted. */
+    NONE("Not validated"),
+}
+
+/** The words of the Validation card and the strategy status icon. Plain JVM code. */
+object ValidationWords {
+    const val PASSED = "Passed"
+
+    /** The icon rule: older settings win over the verdict; no validation is NONE. */
+    fun state(validation: Validation?): ValidationState = when {
+        validation == null -> ValidationState.NONE
+        !validation.current -> ValidationState.OLDER
+        validation.verdict == PASSED -> ValidationState.PASSED
+        else -> ValidationState.NOT_PASSED
+    }
+
+    /** The gate's name in plain words. */
+    fun gateName(gate: String): String = when (gate) {
+        "enough_trades" -> "Enough trades"
+        "expectancy" -> "Expectancy"
+        "profit_factor" -> "Profit factor"
+        "max_drawdown" -> "Max drawdown"
+        "alpha" -> "Beat Nifty"
+        "random_baseline" -> "Random baseline"
+        else -> Format.words(gate)
+    }
+
+    /** "<figure> · <mark>": "25 · needs 30", "1.62 · at least 1.3", "beat 93 of 100 · needs 90". */
+    fun gateLine(g: ValidationGate, baseline: ValidationBaseline?): String {
+        val f = g.figure
+        return when (g.gate) {
+            "enough_trades" -> "${whole(f ?: 0.0)} · needs ${whole(g.mark)}"
+            "expectancy" ->
+                "${if (f == null) "no trades" else Format.signedInr(f) + " a trade"} · above ${Format.inr(g.mark)}"
+            "profit_factor" ->
+                "${if (f == null) "no losing trade" else Format.ratio(f)} · at least ${Format.number(g.mark)}"
+            "max_drawdown" ->
+                "${if (f == null) Format.DASH else Format.plainPct(f)} · no worse than ${Format.limitPct(g.mark)}"
+            "alpha" ->
+                "${if (f == null) "no Nifty figure" else Format.pct(f) + " vs Nifty"} · above ${Format.limitPct(g.mark)}"
+            "random_baseline" -> {
+                val runs = baseline?.runs ?: 0
+                if (baseline == null || runs == 0) {
+                    "no random runs · needs ${Format.limitPct(g.mark)}"
+                } else {
+                    "beat ${baseline.beaten} of $runs · needs ${needed(g.mark, runs)}"
+                }
+            }
+            else -> "${if (f == null) Format.DASH else Format.number(f)} · ${Format.number(g.mark)}"
+        }
+    }
+
+    /** Runs to beat for a mark in percent: 90% of 100 runs is 90, of 7 runs is 7. */
+    fun needed(markPct: Double, runs: Int): Int = ceil(markPct * runs / 100.0 - 1e-9).toInt()
+
+    /** "Validated 10 Dec 2026 · 14:32", or just the date when the time cannot be read. */
+    fun validatedAt(at: String?): String {
+        if (at.isNullOrBlank()) return "Validated"
+        val time = Format.time(at)
+        return "Validated ${Format.fullDate(at)}" + if (time != null) " · $time" else ""
+    }
+
+    /** A window's dates, "1 Jan 2024 → 3 Dec 2026"; "None" when there is none. */
+    fun window(dates: List<String>?): String {
+        if (dates.isNullOrEmpty()) return "None"
+        val start = Format.fullDate(dates.first())
+        val end = Format.fullDate(dates.last())
+        return if (start == end) start else "$start → $end"
+    }
+
+    /** The reason with its first letter capitalised: "No out-of-sample years". */
+    fun reason(reason: String?): String? =
+        reason?.trim()?.takeIf { it.isNotEmpty() }?.replaceFirstChar { it.uppercaseChar() }
+
+    /** The in-sample figures in one line, for reference. */
+    fun inSample(figures: Map<String, Double?>?): String {
+        if (figures.isNullOrEmpty()) return "In sample, for reference: none"
+        val parts = mutableListOf<String>()
+        figures["enough_trades"]?.let { parts += "${whole(it)} ${if (whole(it) == "1") "trade" else "trades"}" }
+        if ("expectancy" in figures) parts += (figures["expectancy"]?.let { Format.signedInr(it) + " a trade" } ?: "no trades")
+        if ("profit_factor" in figures) parts += "profit factor " + (figures["profit_factor"]?.let { Format.ratio(it) } ?: "with no losing trade")
+        figures["max_drawdown"]?.let { parts += "max drawdown " + Format.plainPct(it) }
+        if ("alpha" in figures) parts += (figures["alpha"]?.let { Format.pct(it) + " vs Nifty" } ?: "no Nifty figure")
+        return "In sample, for reference: " + parts.joinToString(" · ")
+    }
+
+    private fun whole(value: Double): String = Format.group(Math.round(value).toString())
+}

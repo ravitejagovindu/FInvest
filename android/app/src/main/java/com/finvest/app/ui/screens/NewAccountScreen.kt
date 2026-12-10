@@ -48,6 +48,7 @@ import com.finvest.app.ui.components.LabeledField
 import com.finvest.app.ui.components.PageFrame
 import com.finvest.app.ui.components.PrimaryButton
 import com.finvest.app.ui.components.StatusBanner
+import com.finvest.app.ui.components.ValidationIcon
 import com.finvest.app.ui.theme.FShapes
 import com.finvest.app.ui.theme.FTheme
 import com.finvest.app.ui.theme.FType
@@ -180,6 +181,7 @@ fun NewAccountScreen(vm: AppViewModel, onBack: () -> Unit, onCreated: () -> Unit
                                         Text(x.frequency, style = FType.label.copy(fontWeight = FontWeight.Medium), color = c.muted)
                                         Text("Backtest approved", style = FType.label.copy(fontWeight = FontWeight.Bold), color = c.gain, modifier = Modifier.padding(top = 2.dp))
                                     }
+                                    ValidationIcon(x.validation)
                                     if (on) {
                                         Box(Modifier.size(28.dp).clip(CircleShape).background(AccentBrush), contentAlignment = Alignment.Center) { FIcon(FIcons.CHECK, c.accentInk, 16.dp) }
                                     }

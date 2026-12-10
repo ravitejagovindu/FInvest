@@ -31,6 +31,12 @@ object FIcons {
     const val BIN = "M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v6M14 11v6"
     const val CHECK = "M5 13l4 4 10-10"
 
+    // The strategy validation status (statistics design, section 10), in the same 24px stroke style.
+    const val TICK_CIRCLE = "M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM8 12.4l2.8 2.8L16.2 9.8"
+    const val CROSS_CIRCLE = "M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM9.2 9.2l5.6 5.6M14.8 9.2l-5.6 5.6"
+    const val CLOCK = "M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM12 7.5V12l3 2"
+    const val DASH = "M7 12h10"
+
     // Empty-state pictures used by the prototype.
     const val SWAP = "M7 4L3 8l4 4M3 8h14M17 20l4-4-4-4M21 16H7"
 
