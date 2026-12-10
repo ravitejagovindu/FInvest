@@ -22,6 +22,9 @@ from . import memory
 INDEX_SYMBOL = "NIFTY50_INDEX"
 # The NSE surveillance lists a complete snapshot holds (the surveillance updater's).
 SURVEILLANCE_LISTS = ("ASM_LT", "ASM_ST", "GSM")
+# The India time the market opens: a snapshot dated the next session counts for
+# the session before only when all its lists were fetched before it.
+SURVEILLANCE_OPEN = "09:15"
 
 # open, high, low and close are adjusted; traded_as is the name on that date.
 Bar = namedtuple(
@@ -107,17 +110,17 @@ def holidays(db_path):
 
 
 def _complete_snapshots(conn):
-    """The snapshot dates that have an OK log row for every surveillance list,
-    oldest first."""
+    """The snapshots that have an OK log row for every surveillance list, oldest
+    first, as (snapshot date, the latest fetched_at of those rows)."""
     marks = _marks(SURVEILLANCE_LISTS)
     rows = conn.execute(
-        "SELECT snapshot_date FROM surveillance_log "
+        "SELECT snapshot_date, MAX(fetched_at) FROM surveillance_log "
         f"WHERE status = 'OK' AND list IN ({marks}) "
         "GROUP BY snapshot_date HAVING COUNT(DISTINCT list) = ? "
         "ORDER BY snapshot_date",
         (*SURVEILLANCE_LISTS, len(SURVEILLANCE_LISTS)),
     ).fetchall()
-    return [row[0] for row in rows]
+    return [(row[0], row[1] or "") for row in rows]
 
 
 def _snapshot_symbols(conn, snapshot_date):
@@ -133,11 +136,12 @@ def surveillance(db_path, session):
     or None when there is no complete snapshot for it.
 
     The snapshot taken on the session's date is used; when there is no complete
-    one, the first complete snapshot taken after it and before the next
-    session's date (the morning pass; with no next session yet, any later one).
-    A snapshot is complete when every list has an OK log row for its date.
-    Always read from the file, never from a copy in memory. A file without the
-    tables gives None.
+    one, the first complete snapshot taken after it and before the next session
+    (the morning pass): one dated before the next session's date, or dated that
+    date with every list fetched before the market opens (SURVEILLANCE_OPEN).
+    With no next session yet, any later one. A snapshot is complete when every
+    list has an OK log row for its date. Always read from the file, never from a
+    copy in memory. A file without the tables gives None.
     """
     session = _day(session)
     path = Path(db_path)
@@ -148,16 +152,23 @@ def surveillance(db_path, session):
             complete = _complete_snapshots(conn)
             if not complete:
                 return None
-            if session in complete:
+            if any(day == session for day, _ in complete):
                 return _snapshot_symbols(conn, session)
             following = conn.execute(
                 "SELECT MIN(trade_date) FROM market_data_lake "
                 "WHERE symbol = ? AND trade_date > ?",
                 (INDEX_SYMBOL, session),
             ).fetchone()[0]
-            for day in complete:
-                if day > session and (following is None or day < following):
+            for day, fetched in complete:
+                if day <= session:
+                    continue
+                if (
+                    following is None
+                    or day < following
+                    or (day == following and fetched < f"{day}T{SURVEILLANCE_OPEN}")
+                ):
                     return _snapshot_symbols(conn, day)
+                break
     except sqlite3.Error:
         return None
     return None
@@ -175,7 +186,7 @@ def surveillance_latest(db_path, on_or_before=None):
     try:
         with closing(_connect(path)) as conn:
             found = [
-                day for day in _complete_snapshots(conn)
+                day for day, _ in _complete_snapshots(conn)
                 if limit is None or day <= limit
             ]
             if not found:
