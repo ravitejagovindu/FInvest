@@ -4,12 +4,16 @@ A pass (the calendar updater, the ingestor, the runner) holds it for as long as
 it runs. The lock is exclusive and never waited for. The operating system
 releases it when the holding process ends, also on a crash. The file itself
 stays; only the lock on it matters.
+
+The validation lock is the same kind of lock on validation.lock in the live
+data folder, held for a whole validation run. The two never block each other.
 """
 
 import os
 from pathlib import Path
 
 LOCK_FILE = "pass.lock"
+VALIDATION_LOCK_FILE = "validation.lock"
 
 if os.name == "nt":
     import msvcrt
@@ -60,12 +64,13 @@ class PassLock:
         self.release()
 
 
-def try_lock(data_dir):
-    """The pass lock of data_dir, held, or None when another holder has it.
+def try_lock(data_dir, name=LOCK_FILE):
+    """The lock of data_dir (the pass lock, or the lock file name), held, or None
+    when another holder has it.
 
-    Creates pass.lock if it is missing. The folder must exist.
+    Creates the lock file if it is missing. The folder must exist.
     """
-    file = open(Path(data_dir) / LOCK_FILE, "a+b")
+    file = open(Path(data_dir) / name, "a+b")
     try:
         _lock(file)
     except OSError:
@@ -74,14 +79,15 @@ def try_lock(data_dir):
     return PassLock(file)
 
 
-def is_locked(data_dir):
-    """True when a pass holds the lock of data_dir. The lock is not kept.
+def is_locked(data_dir, name=LOCK_FILE):
+    """True when a holder has the lock of data_dir (the pass lock, or the lock
+    file name). The lock is not kept.
 
-    False when there is no pass.lock file (no pass has ever run there).
+    False when there is no lock file (nothing has ever held it there).
     """
-    if not (Path(data_dir) / LOCK_FILE).is_file():
+    if not (Path(data_dir) / name).is_file():
         return False
-    lock = try_lock(data_dir)
+    lock = try_lock(data_dir, name)
     if lock is None:
         return True
     lock.release()
