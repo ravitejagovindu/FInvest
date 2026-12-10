@@ -1,7 +1,7 @@
 """The command line: python -m core.backtesting.validation.
 
 python -m core.backtesting.validation --strategy <id> --backtest-dir <Backtest_Data>
-    --live-dir <Live_Data> [--runs 100]
+    --live-dir <Live_Data> [--runs N]
 
 Exit 0 when a result was written (passed or not), 2 when it cannot start.
 """
@@ -9,7 +9,7 @@ Exit 0 when a result was written (passed or not), 2 when it cannot start.
 import argparse
 import sys
 
-from .api import DEFAULT_RUNS, CannotStart, validate_strategy
+from .api import CannotStart, validate_strategy
 
 
 def main(arguments=None):
@@ -20,7 +20,10 @@ def main(arguments=None):
     parser.add_argument("--strategy", required=True, help="the strategy id")
     parser.add_argument("--backtest-dir", required=True, help="the backtest data folder")
     parser.add_argument("--live-dir", required=True, help="the folder of the live accounts file")
-    parser.add_argument("--runs", type=int, default=DEFAULT_RUNS, help="random runs")
+    parser.add_argument(
+        "--runs", type=int, default=None,
+        help="random runs (default: the config's [validation] random_runs)",
+    )
     given = parser.parse_args(arguments)
     try:
         result = validate_strategy(
