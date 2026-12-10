@@ -185,7 +185,7 @@ data class StrategySummary(
     @SerialName("frequency") val frequency: String,
     @SerialName("backtest_status") val backtestStatus: String,
     @SerialName("paper_status") val paperStatus: String,
-    @SerialName("approved_version") val approvedVersion: String,
+    @SerialName("approved_version") val approvedVersion: String?,
     @SerialName("current_version") val currentVersion: String,
     @SerialName("updated") val updated: String,
     @SerialName("settings_changed") val settingsChanged: Boolean,
