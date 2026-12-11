@@ -7,6 +7,10 @@ stays; only the lock on it matters.
 
 The validation lock is the same kind of lock on validation.lock in the live
 data folder, held for a whole validation run. The two never block each other.
+
+The scheduler lock is the same kind of lock on scheduler.lock in the live data
+folder, held for as long as the scheduler runs. It is separate from the pass
+lock, which the scheduler takes only for the length of each pass.
 """
 
 import os
@@ -14,6 +18,7 @@ from pathlib import Path
 
 LOCK_FILE = "pass.lock"
 VALIDATION_LOCK_FILE = "validation.lock"
+SCHEDULER_LOCK_FILE = "scheduler.lock"
 
 if os.name == "nt":
     import msvcrt
@@ -92,3 +97,14 @@ def is_locked(data_dir, name=LOCK_FILE):
         return True
     lock.release()
     return False
+
+
+def try_scheduler_lock(data_dir):
+    """The scheduler lock of data_dir, held, or None when a scheduler holds it."""
+    return try_lock(data_dir, SCHEDULER_LOCK_FILE)
+
+
+def is_scheduler_running(data_dir):
+    """True when a scheduler holds the scheduler lock of data_dir. The lock is
+    not kept."""
+    return is_locked(data_dir, SCHEDULER_LOCK_FILE)
