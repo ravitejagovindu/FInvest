@@ -19,9 +19,8 @@ def main(arguments=None):
     parser.add_argument("--config", help="path to the shared config")
     parser.add_argument(
         "--strategy",
-        action="append",
-        dest="strategies",
-        help="a strategy id the run uses (repeatable; default: all registered)",
+        required=True,
+        help="the one strategy id the run uses",
     )
     # These are used when the account is created; later they must match it.
     parser.add_argument("--capital", type=float, dest="start_capital")
@@ -50,7 +49,7 @@ def main(arguments=None):
             given.account,
             given.config,
             details,
-            strategies=given.strategies,
+            strategy=given.strategy,
         )
     except Refused as error:
         parser.exit(1, f"refused: {error}\n")

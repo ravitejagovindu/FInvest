@@ -2,7 +2,6 @@
 
 import json
 from collections import namedtuple
-from datetime import date, timedelta
 
 from core.data.market import reader
 from core.util.universe import api as universe_rules
@@ -36,7 +35,7 @@ def propose(as_of, market, universe):
     if len(calendar) < PARAMS["ret_long"]:
         return []
     window_start = calendar[-PARAMS["ret_long"]]
-    seen = _seen(db_path, ref_dir, as_of, universe, calendar[0], window_start)
+    seen = _seen(db_path, ref_dir, as_of, universe, window_start)
     if not seen:
         return []
     median, calm = ranking.calm_cut({name: s.sigma for name, s in seen.items()})
@@ -45,30 +44,13 @@ def propose(as_of, market, universe):
     return [_proposal(rank, entry, median) for rank, entry in best]
 
 
-def _seen(db_path, ref_dir, as_of, universe, index_first, window_start):
+def _seen(db_path, ref_dir, as_of, universe, window_start):
     """The eligible stocks with enough history, as {symbol: _Seen}."""
-    start = date.fromisoformat(as_of) - timedelta(days=_HISTORY_DAYS)
+    market = {"db_path": db_path, "ref_dir": ref_dir}
     found = {}
-    for symbol in reader.symbols(db_path, ref_dir, as_of):
-        bars = reader.bars(db_path, ref_dir, symbol, as_of, start=start)
-        if not bars or bars[-1].trade_date != as_of:
-            continue
-        if not universe_rules.is_eligible(
-            is_fund=reader.is_fund(ref_dir, symbol),
-            first_bar=reader.first_bar_date(db_path, ref_dir, symbol, as_of),
-            as_of=as_of,
-            index_first=index_first,
-            own_sessions=len(bars),
-            closes=[bar.close_raw for bar in bars],
-            volumes=[bar.volume_raw for bar in bars],
-            min_listing_age_trading_days=universe["min_listing_age_trading_days"],
-            adtv_window_days=universe["adtv_window_days"],
-            min_adtv_cr=universe["min_adtv_cr"],
-            symbol=symbol,
-            surveillance=universe["surveillance"],
-            exclude_surveillance=universe["exclude_surveillance"],
-        ):
-            continue
+    for symbol, bars in universe_rules.eligible_stocks(
+        as_of, market, universe, _HISTORY_DAYS
+    ):
         closes = candidate.history(bars, window_start)
         if closes is None:
             continue

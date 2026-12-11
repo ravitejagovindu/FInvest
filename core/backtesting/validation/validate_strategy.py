@@ -201,7 +201,7 @@ def _run_window(strategy_id, side, sessions, backtest_dir, market, config_path):
         name,
         config_path,
         {},
-        strategies=[strategy_id],
+        strategy=strategy_id,
     )
     with closing(store.open_store(backtest_dir / "accounts.db")) as conn:
         capital = next(
@@ -266,7 +266,7 @@ def _random_returns(strategy_id, sessions, backtest_dir, market, runs, config_pa
                 f"val_{strategy_id}_random",
                 config_path,
                 {},
-                strategies=[strategy_id],
+                strategy=strategy_id,
                 picker=gates.picker(seed, cache),
                 in_memory=True,
                 market_loaded=True,

@@ -8,9 +8,7 @@ sizing, stops and limits work as for the strategy.
 
 import json
 import random
-from datetime import date, timedelta
 
-from core.data.market import reader
 from core.util.indicators import api as indicators
 from core.util.universe import api as universe_rules
 
@@ -61,30 +59,10 @@ def eligible(as_of, market, universe, exit_settings):
     if exit_settings["rule"] != _RULE:
         raise ValueError(f"random picks know only the {_RULE} rule")
     params = exit_settings["params"]
-    db_path, ref_dir = market["db_path"], market["ref_dir"]
-    index_first = reader.sessions(db_path, as_of)[0]
-    start = date.fromisoformat(as_of) - timedelta(days=_HISTORY_DAYS)
     found = []
-    for symbol in reader.symbols(db_path, ref_dir, as_of):
-        bars = reader.bars(db_path, ref_dir, symbol, as_of, start=start)
-        if not bars or bars[-1].trade_date != as_of:
-            continue
-        if not universe_rules.is_eligible(
-            is_fund=reader.is_fund(ref_dir, symbol),
-            first_bar=reader.first_bar_date(db_path, ref_dir, symbol, as_of),
-            as_of=as_of,
-            index_first=index_first,
-            own_sessions=len(bars),
-            closes=[bar.close_raw for bar in bars],
-            volumes=[bar.volume_raw for bar in bars],
-            min_listing_age_trading_days=universe["min_listing_age_trading_days"],
-            adtv_window_days=universe["adtv_window_days"],
-            min_adtv_cr=universe["min_adtv_cr"],
-            symbol=symbol,
-            surveillance=universe["surveillance"],
-            exclude_surveillance=universe["exclude_surveillance"],
-        ):
-            continue
+    for symbol, bars in universe_rules.eligible_stocks(
+        as_of, market, universe, _HISTORY_DAYS
+    ):
         atr = indicators.atr(
             [bar.high for bar in bars],
             [bar.low for bar in bars],
