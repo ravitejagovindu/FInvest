@@ -215,7 +215,14 @@ def run(conn, market, settings, universe, failures=None, only=None):
             if session not in sessions or account["account_id"] in stopped:
                 continue
             unknown = [sid for sid in ids if sid not in _STRATEGIES]
-            if unknown:
+            if len(ids) != 1:
+                stop(
+                    account["account_id"],
+                    session,
+                    f"account {account['account_id']} has {len(ids)} strategies; "
+                    "exactly one is needed",
+                )
+            elif unknown:
                 stop(account["account_id"], session, f"unknown strategy {unknown[0]}")
             else:
                 live.append((account, ids))
@@ -230,15 +237,24 @@ def run(conn, market, settings, universe, failures=None, only=None):
                 universe,
                 reuse=only is not None,
             )
-            proposals = [row._asdict() for row in store.proposals(conn, session)]
+            by_strategy = {
+                sid: [row._asdict() for row in store.proposals(conn, session, sid)]
+                for sid in {sid for _, ids in live for sid in ids}
+            }
         except Exception as exc:  # no proposals, so no account can run this session
             for account, _ in live:
                 stop(account["account_id"], session, exc)
             continue
-        for account, _ in live:
+        for account, ids in live:
             try:
                 _run_account_day(
-                    conn, account, session, proposals, exit_settings, settings, market
+                    conn,
+                    account,
+                    session,
+                    by_strategy[ids[0]],
+                    exit_settings,
+                    settings,
+                    market,
                 )
             except Exception as exc:  # one account failing does not stop the others
                 stop(account["account_id"], session, exc)
