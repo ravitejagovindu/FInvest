@@ -6,6 +6,7 @@ from types import MappingProxyType, SimpleNamespace
 from .india import benchmark as _india_benchmark
 from .india import clock as _india_clock
 from .india import costs as _india_costs
+from .india import feeds as _india_feeds
 from .india import restricted as _india_restricted
 from .india import settings as _india_settings
 from .india import surveillance as _india_surveillance
@@ -34,6 +35,8 @@ def market(name):
 def _india():
     return _Market(
         name="india",
+        folder="india",
+        feeds=_india_feeds,
         settings=_india_settings.load(),
         clock=_india_clock,
         benchmark=MappingProxyType(

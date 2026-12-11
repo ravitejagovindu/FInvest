@@ -16,3 +16,7 @@ adtv_window_days = 20                 # days in the average daily traded value (
 min_adtv_cr = 25.0                    # minimum average daily traded value
 min_listing_age_trading_days = 252    # minimum listing age in trading days
 exclude_surveillance = true           # a stock on an NSE surveillance list (ASM or GSM) that day is not eligible
+
+[schedule]
+slots = ["19:30", "06:00"]            # India times (HH:MM) at which a pass runs, every day
+today_from = "19:00"                  # India time from which today's session counts as due
