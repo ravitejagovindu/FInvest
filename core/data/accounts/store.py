@@ -8,8 +8,9 @@ Dates are ISO text (YYYY-MM-DD).
 import json
 import sqlite3
 from collections import namedtuple
-from datetime import datetime, timedelta, timezone
 from functools import lru_cache
+
+from core.markets import api as markets
 
 # The layout the backtest uses. Layout 3 adds the strategies table; layout 4
 # adds the validation columns to it; layout 5 (the live accounts file) adds the
@@ -24,17 +25,8 @@ LAYOUT_ACTIVE = 6
 # The status reason of an account paused because its strategy left the registry.
 REASON_STRATEGY_INACTIVE = "strategy_inactive"
 
-# The eight trading-cost keys, as in the config's [costs] section.
-COST_KEYS = (
-    "stt_buy_pct",
-    "stt_sell_pct",
-    "stamp_duty_buy_pct",
-    "exchange_txn_pct",
-    "sebi_fee_pct",
-    "gst_pct",
-    "dp_charge_per_sell_inr",
-    "brokerage_per_order_inr",
-)
+# The home market's trading-cost keys (every account is in that market for now).
+COST_KEYS = markets.market(markets.HOME).cost_keys
 USER_ROLES = ("owner", "user")
 
 # Live accounts cannot be created until live is built.
@@ -310,19 +302,20 @@ def open_store(path, layout=LAYOUT_VERSION, costs=None):
     return conn
 
 
-def costs_json(costs):
-    """The eight cost values as JSON text (sorted keys). Any other key, a missing
+def costs_json(costs, market_name=markets.HOME):
+    """The market's cost values as JSON text (sorted keys). Any other key, a missing
     key, or a value that is not a number of 0 or more raises ValueError."""
     if not isinstance(costs, dict) and hasattr(costs, "keys"):
         costs = dict(costs)
     if not isinstance(costs, dict):
         raise ValueError("costs must be a mapping of the eight cost keys")
-    unknown = sorted(set(costs) - set(COST_KEYS))
-    missing = [key for key in COST_KEYS if key not in costs]
+    cost_keys = markets.market(market_name).cost_keys
+    unknown = sorted(set(costs) - set(cost_keys))
+    missing = [key for key in cost_keys if key not in costs]
     if unknown or missing:
         raise ValueError(f"costs: unknown keys {unknown}, missing keys {missing}")
     values = {}
-    for key in COST_KEYS:
+    for key in cost_keys:
         value = costs[key]
         if (
             isinstance(value, bool)
@@ -636,8 +629,7 @@ def strategy(conn, strategy_id):
 
 
 def _stamp():
-    india = timezone(timedelta(hours=5, minutes=30))
-    return datetime.now(india).isoformat(timespec="seconds")
+    return markets.market(markets.HOME).clock.now().isoformat(timespec="seconds")
 
 
 def save_strategy(conn, row):

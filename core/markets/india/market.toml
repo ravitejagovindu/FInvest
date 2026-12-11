@@ -1,0 +1,18 @@
+# India's own numbers, edited by hand.
+# _pct is a percent number (0.10 means 0.10%), _inr is rupees, _cr is crore rupees.
+
+[costs]
+stt_buy_pct = 0.10                    # securities transaction tax on buys
+stt_sell_pct = 0.10                   # securities transaction tax on sells
+stamp_duty_buy_pct = 0.015            # stamp duty on buys
+exchange_txn_pct = 0.00297            # exchange transaction charge
+sebi_fee_pct = 0.0001                 # SEBI turnover fee
+gst_pct = 18.0                        # goods and services tax rate
+dp_charge_per_sell_inr = 15.34        # depository participant charge per sell
+brokerage_per_order_inr = 0.0         # broker's fee per order
+
+[universe]
+adtv_window_days = 20                 # days in the average daily traded value (ADTV) window
+min_adtv_cr = 25.0                    # minimum average daily traded value
+min_listing_age_trading_days = 252    # minimum listing age in trading days
+exclude_surveillance = true           # a stock on an NSE surveillance list (ASM or GSM) that day is not eligible

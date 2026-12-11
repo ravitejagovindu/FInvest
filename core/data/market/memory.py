@@ -105,12 +105,14 @@ class Snapshot:
     Dates passed in are ISO date text.
     """
 
-    def __init__(self, db_path, last_date):
+    def __init__(self, db_path, last_date, series):
         self.last_date = last_date
+        # The series whose trading days are kept (the market's restricted ones).
+        self.series = tuple(series)
         self._stocks = {}
         # {symbol: the other names recorded in its source_symbol column}
         self._sources = {}
-        # {symbol: day numbers on which it traded in series BE or BZ}
+        # {symbol: day numbers on which it traded in one of the series}
         self._non_eq = {}
         # Day number to date text, one string shared by every bar of the day.
         self._text = {}
@@ -214,8 +216,8 @@ class Snapshot:
         """The older names recorded for these symbols, whatever their date."""
         return [source for name in names for source in self._sources.get(name, ())]
 
-    def traded_non_eq(self, names, trade_date):
-        """Whether any of the names traded in series BE or BZ on the date."""
+    def traded_in_series(self, names, trade_date):
+        """Whether any of the names traded in one of the series on the date."""
         day = _number(trade_date)
         for name in names:
             days = self._non_eq.get(name)
@@ -277,8 +279,8 @@ class Snapshot:
         found = {}
         for symbol, trade_date in conn.execute(
             "SELECT symbol, trade_date FROM market_data_non_eq "
-            "WHERE series IN ('BE', 'BZ') AND trade_date <= ?",
-            (self.last_date,),
+            f"WHERE series IN ({', '.join('?' * len(self.series))}) AND trade_date <= ?",
+            (*self.series, self.last_date),
         ):
             try:
                 day = _number(trade_date)

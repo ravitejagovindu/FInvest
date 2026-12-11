@@ -17,11 +17,12 @@ from contextlib import closing
 from datetime import date
 from pathlib import Path
 
+from core.markets import api as markets
+
 from . import memory
 
-INDEX_SYMBOL = "NIFTY50_INDEX"
 # The NSE surveillance lists a complete snapshot holds (the surveillance updater's).
-SURVEILLANCE_LISTS = ("ASM_LT", "ASM_ST", "GSM")
+SURVEILLANCE_LISTS = markets.market(markets.HOME).surveillance_lists
 # The India time the market opens: a snapshot dated the next session counts for
 # the session before only when all its lists were fetched before it.
 SURVEILLANCE_OPEN = "09:15"
@@ -51,17 +52,20 @@ class DuplicateBarsError(ValueError):
         super().__init__(f"same-date bars in a rename chain: {listed}")
 
 
-def load_into_memory(db_path, ref_dir, last_date):
+def load_into_memory(db_path, ref_dir, last_date, restricted_series=None):
     """Read the database up to last_date once, and answer from memory after.
 
     The stock and index bars, the corporate actions and the non-EQ rows are
     kept until release_memory. Asking this db_path about a date after last_date
     is then a ValueError. The reference lists are read as before. Loading a
-    database again replaces its copy.
+    database again replaces its copy. restricted_series are the series whose
+    trading days are kept for traded_in_series; None means the home market's.
     """
     last_date = _day(last_date)
+    if restricted_series is None:
+        restricted_series = _home().restricted_series
     release_memory(db_path)
-    _loaded[_key(db_path)] = memory.Snapshot(db_path, last_date)
+    _loaded[_key(db_path)] = memory.Snapshot(db_path, last_date, restricted_series)
 
 
 def release_memory(db_path=None):
@@ -131,7 +135,16 @@ def _snapshot_symbols(conn, snapshot_date):
     return frozenset(row[0].strip().upper() for row in rows if row[0])
 
 
-def surveillance(db_path, session):
+def _home():
+    return markets.market(markets.HOME)
+
+
+def _index(index_symbol):
+    """The index to read: the one asked for, else the home market's benchmark."""
+    return _home().benchmark["symbol"] if index_symbol is None else index_symbol
+
+
+def surveillance(db_path, session, index_symbol=None):
     """The symbols on any surveillance list (ASM_LT, ASM_ST, GSM) for a session,
     or None when there is no complete snapshot for it.
 
@@ -144,6 +157,7 @@ def surveillance(db_path, session):
     copy in memory. A file without the tables gives None.
     """
     session = _day(session)
+    index_symbol = _index(index_symbol)
     path = Path(db_path)
     if not path.is_file():
         return None
@@ -157,7 +171,7 @@ def surveillance(db_path, session):
             following = conn.execute(
                 "SELECT MIN(trade_date) FROM market_data_lake "
                 "WHERE symbol = ? AND trade_date > ?",
-                (INDEX_SYMBOL, session),
+                (index_symbol, session),
             ).fetchone()[0]
             for day, fetched in complete:
                 if day <= session:
@@ -196,36 +210,45 @@ def surveillance_latest(db_path, on_or_before=None):
         return None
 
 
-def sessions(db_path, as_of, start=None, end=None):
-    """The session dates from start to end inclusive, oldest first."""
+def sessions(db_path, as_of, start=None, end=None, index_symbol=None):
+    """The session dates from start to end inclusive, oldest first.
+
+    The sessions are the days of the index (the home market's benchmark unless
+    index_symbol is given).
+    """
+    index_symbol = _index(index_symbol)
     as_of = _day(as_of)
     last = as_of if end is None else min(_day(end), as_of)
     first = "" if start is None else _day(start)
     snapshot = _snapshot(db_path, as_of)
     if snapshot is not None:
-        return snapshot.dates(INDEX_SYMBOL, first, last)
+        return snapshot.dates(index_symbol, first, last)
     rows = _query(
         db_path,
         "SELECT trade_date FROM market_data_lake "
         "WHERE symbol = ? AND trade_date BETWEEN ? AND ? ORDER BY trade_date",
-        (INDEX_SYMBOL, first, last),
+        (index_symbol, first, last),
     )
     return [row[0] for row in rows]
 
 
-def symbols(db_path, ref_dir, as_of):
-    """The stocks with at least one bar, each under its newest name."""
+def symbols(db_path, ref_dir, as_of, index_symbol=None):
+    """The stocks with at least one bar, each under its newest name.
+
+    The index (the home market's benchmark unless index_symbol is given) is not a stock.
+    """
+    index_symbol = _index(index_symbol)
     chains = _chain_index(rename_chains(ref_dir))
     as_of = _day(as_of)
     snapshot = _snapshot(db_path, as_of)
     if snapshot is not None:
-        found = [name for name in snapshot.symbols(as_of) if name != INDEX_SYMBOL]
+        found = [name for name in snapshot.symbols(as_of) if name != index_symbol]
     else:
         rows = _query(
             db_path,
             "SELECT DISTINCT symbol FROM market_data_lake "
             "WHERE trade_date <= ? AND symbol <> ?",
-            (as_of, INDEX_SYMBOL),
+            (as_of, index_symbol),
         )
         found = [name for (name,) in rows]
     return sorted({chains.get(name, (name,))[-1] for name in found})
@@ -346,10 +369,10 @@ def first_bar_date(db_path, ref_dir, symbol, as_of):
     return rows[0][0]
 
 
-def traded_non_eq(db_path, ref_dir, symbol, trade_date, as_of):
-    """Whether the stock traded in series BE or BZ on trade_date.
+def traded_in_series(db_path, ref_dir, symbol, trade_date, as_of, series):
+    """Whether the stock traded in one of the series on trade_date.
 
-    BL, the block-deal window, does not count. The non-EQ table may use a
+    Series not listed (such as BL, the block-deal window) do not count. The non-EQ table may use a
     stock's older names, so those the lake records in source_symbol are looked
     up along with the rename chain.
     Old names are fixed identity: they are looked up regardless of as_of.
@@ -359,9 +382,10 @@ def traded_non_eq(db_path, ref_dir, symbol, trade_date, as_of):
     if trade_date > as_of:
         return False
     names = _chain(ref_dir, symbol)
-    if snapshot is not None:
+    series = tuple(series)
+    if snapshot is not None and snapshot.series == series:
         names = (*names, *snapshot.source_symbols(names))
-        return snapshot.traded_non_eq(names, trade_date)
+        return snapshot.traded_in_series(names, trade_date)
     with closing(_connect(db_path)) as conn:
         recorded = conn.execute(
             "SELECT DISTINCT source_symbol FROM market_data_lake "
@@ -373,8 +397,8 @@ def traded_non_eq(db_path, ref_dir, symbol, trade_date, as_of):
         found = conn.execute(
             "SELECT 1 FROM market_data_non_eq "
             f"WHERE symbol IN ({_marks(names)}) AND trade_date = ? "
-            "AND series IN ('BE', 'BZ') LIMIT 1",
-            (*names, trade_date),
+            f"AND series IN ({_marks(series)}) LIMIT 1",
+            (*names, trade_date, *series),
         ).fetchone()
     return found is not None
 

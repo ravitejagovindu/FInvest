@@ -5,7 +5,7 @@ from .stepping import close_position
 END_OF_WINDOW = "END_OF_WINDOW"
 
 
-def close_all(as_of, positions, changes, settings):
+def close_all(as_of, positions, changes, settings, market):
     """The day's changes with every position still open sold at its last close.
 
     positions are the rows that were passed to run_day for this session and
@@ -27,7 +27,7 @@ def close_all(as_of, positions, changes, settings):
     cash = daily["cash"]
     for position in sorted(book.values(), key=lambda p: p["symbol"]):
         sale = close_position(
-            position, as_of, position["last_close"], END_OF_WINDOW, settings
+            position, as_of, position["last_close"], END_OF_WINDOW, settings, market
         )
         cash += sale.proceeds
         result["fills"].append(sale.fill)

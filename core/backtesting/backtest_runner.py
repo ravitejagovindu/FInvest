@@ -9,6 +9,7 @@ from core.config import loader
 from core.data.accounts import store
 from core.data.market import reader
 from core.engine import api as engine
+from core.markets import api as markets
 from core.strategies import registry
 
 from . import metrics, results
@@ -53,6 +54,7 @@ def run_backtest(
     picker=None,
     in_memory=False,
     market_loaded=False,
+    market_name="india",
 ):
     """Run the sessions from start to end and write the results under runs/name.
 
@@ -68,11 +70,21 @@ def run_backtest(
     in_memory: the accounts store is opened in memory, no run folder is written
     and no check is run; the run returns only {start_capital, final_equity,
     return_pct}. market_loaded: the caller has loaded the market into memory
-    through end, so the run neither loads nor releases it.
+    through end, so the run neither loads nor releases it. market_name: the
+    market the run is in; its costs and universe are used.
     """
     data_dir = Path(data_dir).resolve()
     db_path = data_dir / "market.db"
-    market = {"db_path": str(db_path), "ref_dir": str(data_dir / "reference")}
+    try:
+        the_market = markets.market(market_name)
+    except ValueError as error:
+        raise Refused(str(error)) from None
+    market = {
+        "name": the_market.name,
+        "db_path": str(db_path),
+        "ref_dir": str(data_dir / "reference"),
+        "restricted_series": the_market.restricted_series,
+    }
     folder = data_dir / "runs" / name
     chosen = _chosen(strategy)
 
@@ -94,11 +106,11 @@ def run_backtest(
         config_path = Path(loader.__file__).with_name("shared.toml")
     cfg = loader.load(config_path)
     settings = {
-        "costs": dict(cfg["costs"]),
+        "costs": dict(the_market.settings["costs"]),
         "execution": dict(cfg["execution"]),
         "stale_exit_sessions": cfg["engine"]["stale_exit_sessions"],
     }
-    universe = dict(cfg["universe"])
+    universe = dict(the_market.settings["universe"])
     slippage_pct = max(
         cfg["execution"]["entry_slippage_pct"], cfg["execution"]["exit_slippage_pct"]
     )
@@ -107,7 +119,9 @@ def run_backtest(
     with closing(store.open_store(accounts_path)) as conn:
         account = _set_up_account(conn, account_id, start, account_details, chosen)
         if not market_loaded:
-            reader.load_into_memory(market["db_path"], market["ref_dir"], end)
+            reader.load_into_memory(
+                market["db_path"], market["ref_dir"], end, market["restricted_series"]
+            )
         try:
             for previous_day, session in zip((None, *sessions), sessions):
                 _run_session(
@@ -265,5 +279,5 @@ def _run_session(
         market,
     )
     if is_last:
-        changes = engine.close_all(session, positions, changes, settings)
+        changes = engine.close_all(session, positions, changes, settings, market)
     store.save_day(conn, account_id, session, changes)

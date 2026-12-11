@@ -30,6 +30,7 @@ from datetime import date, datetime
 from pathlib import Path
 
 from core.config import loader
+from core.markets import api as markets
 from core.data.accounts import store
 from core.strategies import registry
 
@@ -39,8 +40,8 @@ def log(text):
 
 
 def config_costs():
-    """The shared config's [costs] (used only to upgrade the accounts layout)."""
-    return dict(loader.load(Path(loader.__file__).with_name("shared.toml"))["costs"])
+    """India's [costs], from its market (used only to upgrade the accounts layout)."""
+    return dict(markets.market("india").settings["costs"])
 
 
 _RECORD_KEYS = {"verdict", "validated_at", "figures"}

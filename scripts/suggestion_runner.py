@@ -31,6 +31,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from core.config import loader
+from core.markets import api as markets
 from core.data.accounts import store
 from core.data.market import reader
 from core.engine import api as engine
@@ -135,13 +136,19 @@ def main(argv=None):
     if not db_path.is_file():
         log(f"cannot start: there is no market database at {db_path}")
         return 2
-    market = {"db_path": str(db_path), "ref_dir": str(data_dir / "reference")}
+    india = markets.market("india")
+    market = {
+        "name": india.name,
+        "db_path": str(db_path),
+        "ref_dir": str(data_dir / "reference"),
+        "restricted_series": india.restricted_series,
+    }
     settings = {
-        "costs": dict(cfg["costs"]),
+        "costs": dict(india.settings["costs"]),
         "execution": dict(cfg["execution"]),
         "stale_exit_sessions": cfg["engine"]["stale_exit_sessions"],
     }
-    universe = dict(cfg["universe"])
+    universe = dict(india.settings["universe"])
     failures = Failures(data_dir / FAILURES_FILE)
     with closing(
         store.open_store(data_dir / "accounts.db", layout=6, costs=settings["costs"])

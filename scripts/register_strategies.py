@@ -23,6 +23,7 @@ from contextlib import closing
 from pathlib import Path
 
 from core.config import loader
+from core.markets import api as markets
 from core.data.accounts import store
 from core.strategies import registry
 
@@ -51,7 +52,7 @@ def main(argv=None):
     config_path = args.config or Path(loader.__file__).with_name("shared.toml")
 
     def config_costs():
-        return dict(loader.load(config_path)["costs"])
+        return dict(markets.market("india").settings["costs"])
 
     try:
         described = registry.registry()

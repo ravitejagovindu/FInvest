@@ -32,6 +32,7 @@ from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 from core.config import loader
+from core.markets import api as markets
 from core.data.accounts import store
 
 from scripts import date_validator
@@ -717,7 +718,7 @@ def main(argv=None):
     try:
         full = loader.load(config_path)
         cfg = full["ingestor"]
-        costs = dict(full["costs"])  # only used to upgrade the accounts layout
+        costs = dict(markets.market("india").settings["costs"])  # only used to upgrade the accounts layout
         requested = None
         if args.date is not None:
             requested = date.fromisoformat(args.date).isoformat()

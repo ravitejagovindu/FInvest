@@ -21,6 +21,7 @@ from pathlib import Path
 from core.config import loader
 from core.data.accounts import store
 from core.data.market import reader
+from core.markets import api as markets
 from core.strategies import registry
 
 from ..backtest_runner import Refused, registered, run_backtest
@@ -60,7 +61,7 @@ def validate_strategy(strategy_id, backtest_dir, live_dir, runs=None, config_pat
     except loader.ConfigError as error:
         raise CannotStart(f"the config cannot be read: {error}") from None
     marks = dict(config["validation"])  # the gates' pass marks
-    live_costs = dict(config["costs"])  # only used to upgrade the live accounts layout
+    live_costs = dict(markets.market("india").settings["costs"])  # only used to upgrade the live accounts layout
     if runs is None:
         runs = marks["random_runs"]
     if runs < 1:
@@ -231,12 +232,13 @@ def _window_gates(run, marks):
 
 
 def _index_return_pct(market, sessions):
-    """The Nifty 50 index return from the first session's close to the last's.
+    """The benchmark index (Nifty 50) return from the first session's close to the last's.
 
     None if the index has no bar on either of them.
     """
     bars = reader.bars(
-        market["db_path"], market["ref_dir"], reader.INDEX_SYMBOL, sessions[-1],
+        market["db_path"], market["ref_dir"],
+        markets.market("india").benchmark["symbol"], sessions[-1],
         start=sessions[0],
     )
     closes = {bar.trade_date: bar.close for bar in bars}
