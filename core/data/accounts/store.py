@@ -576,9 +576,14 @@ def create_account(
 def attach_strategy(conn, account_id, strategy_id, added_on, config_hash=None):
     """Have an account run a strategy.
 
-    An unknown account, or a strategy already attached, raises
+    An account runs exactly one strategy, fixed here: an account that already
+    has a link raises ValueError. An unknown account raises
     sqlite3.IntegrityError.
     """
+    if conn.execute(
+        "SELECT 1 FROM account_strategies WHERE account_id = ?", (account_id,)
+    ).fetchone():
+        raise ValueError(f"account {account_id} already runs a strategy")
     row = {
         "account_id": account_id,
         "strategy_id": strategy_id,
