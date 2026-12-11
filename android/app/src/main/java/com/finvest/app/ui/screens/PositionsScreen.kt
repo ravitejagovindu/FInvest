@@ -37,6 +37,7 @@ import com.finvest.app.ui.components.RowStory
 import com.finvest.app.ui.components.ScreenHeader
 import com.finvest.app.ui.components.SegmentedControl
 import com.finvest.app.ui.components.StubFact
+import com.finvest.app.ui.components.SurveillanceChip
 import com.finvest.app.ui.components.TabBody
 import com.finvest.app.ui.components.TicketCardShell
 import com.finvest.app.ui.components.TicketDeck
@@ -50,6 +51,7 @@ import com.finvest.app.util.DeckLoop
 import com.finvest.app.util.Figures
 import com.finvest.app.util.Format
 import com.finvest.app.util.Reasons
+import com.finvest.app.util.SurveillanceWords
 
 /** Positions: Open and Closed, as a deck of ticket cards or a list of ticket rows. */
 @Composable
@@ -140,7 +142,10 @@ private fun OpenCard(p: Position) {
                 Monogram(Format.mono(p.symbol), 46.dp)
                 Column(Modifier.weight(1f)) {
                     Text(p.symbol, style = FType.symbol.copy(fontSize = FType.sectionTitle.fontSize), color = c.text, maxLines = 1)
-                    Box(Modifier.padding(top = 4.dp)) { InfoChip("Since ${Format.dayMonth(p.entryDate)}", if (nearStop(p)) c.warn else c.muted) }
+                    Row(Modifier.padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        InfoChip("Since ${Format.dayMonth(p.entryDate)}", if (nearStop(p)) c.warn else c.muted)
+                        if (SurveillanceWords.showChip(p)) SurveillanceChip()
+                    }
                 }
             }
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -197,7 +202,10 @@ private fun OpenRow(p: Position, modifier: Modifier, onClick: () -> Unit) {
         Monogram(Format.mono(p.symbol))
         RowStory {
             Text(p.symbol, style = FType.symbol, color = c.text, maxLines = 1)
-            InfoChip("Since ${Format.dayMonth(p.entryDate)}", if (nearStop(p)) c.warn else c.muted)
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                InfoChip("Since ${Format.dayMonth(p.entryDate)}", if (nearStop(p)) c.warn else c.muted)
+                if (SurveillanceWords.showChip(p)) SurveillanceChip()
+            }
             MiniMeter(p.currentStop, p.entryPrice, p.lastClose, Modifier.fillMaxWidth(0.8f))
         }
     }

@@ -80,6 +80,9 @@ def eligible(as_of, market, universe, exit_settings):
             min_listing_age_trading_days=universe["min_listing_age_trading_days"],
             adtv_window_days=universe["adtv_window_days"],
             min_adtv_cr=universe["min_adtv_cr"],
+            symbol=symbol,
+            surveillance=universe["surveillance"],
+            exclude_surveillance=universe["exclude_surveillance"],
         ):
             continue
         atr = indicators.atr(

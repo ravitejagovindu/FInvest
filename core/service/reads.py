@@ -269,15 +269,30 @@ def daily_values(data_dir, user, account_id, since=None):
         ]
 
 
+def _listed_symbols(data_dir, on_or_before):
+    """The symbols of the latest complete surveillance snapshot taken on or
+    before a date; empty when there is no date or no such snapshot."""
+    if on_or_before is None:
+        return frozenset()
+    found = market.surveillance_latest(_market_path(data_dir), on_or_before)
+    return frozenset() if found is None else found[1]
+
+
 def open_positions(data_dir, user, account_id):
-    """Every open position, by symbol, without the unused pending-exit fields."""
+    """Every open position, by symbol, without the unused pending-exit fields,
+    with under_surveillance: true when its symbol is in the latest complete
+    surveillance snapshot taken on or before the account's latest daily date."""
     with connect(data_dir) as conn:
         _account_row(conn, account_id, user)
+        latest = store.latest_daily(conn, account_id)
+        listed = _listed_symbols(data_dir, None if latest is None else latest.date)
         unused = ("pending_exit_shares", "pending_exit_reason")
-        return [
-            {k: v for k, v in row._asdict().items() if k not in unused}
-            for row in store.open_positions(conn, account_id)
-        ]
+        result = []
+        for row in store.open_positions(conn, account_id):
+            item = {k: v for k, v in row._asdict().items() if k not in unused}
+            item["under_surveillance"] = str(row.symbol).strip().upper() in listed
+            result.append(item)
+        return result
 
 
 def closed_trades(data_dir, user, account_id):

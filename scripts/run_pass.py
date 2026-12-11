@@ -1,4 +1,4 @@
-"""One pass: the register step, the calendar updater, the ingestor, then the runner if the ingestor exited 0.
+"""One pass: the register step, the calendar updater, the ingestor, the surveillance updater, then the runner if the ingestor exited 0.
 
 python -m scripts.run_pass --data-dir <live folder> [--config <file>] [--account <id>]
 
@@ -28,6 +28,7 @@ INDIA = timezone(timedelta(hours=5, minutes=30))
 REGISTER = "scripts.register_strategies"
 UPDATER = "scripts.calendar_updater"
 INGESTOR = "scripts.daily_ingestor"
+SURVEILLANCE = "scripts.surveillance_updater"
 RUNNER = "scripts.suggestion_runner"
 
 LOCK_HELD = 7
@@ -81,8 +82,9 @@ def _start(module, data_dir, config_path, log, extra=()):
 
 def run_pass(data_dir, config_path, log):
     """One pass, without the lock: the register step (the strategies table made
-    to match the registry), the updater, the ingestor, then the runner if the
-    ingestor exited 0. The register step's and the updater's exit codes are only
+    to match the registry), the calendar updater, the ingestor, the surveillance
+    updater (whatever the ingestor's exit code), then the runner if the ingestor
+    exited 0. The register step's and both updaters' exit codes are only
     logged."""
     try:
         code = _start(REGISTER, data_dir, config_path, log)
@@ -99,6 +101,11 @@ def run_pass(data_dir, config_path, log):
     except OSError as exc:
         log(f"cannot start {INGESTOR}: {exc}")
         return
+    try:
+        listed = _start(SURVEILLANCE, data_dir, config_path, log)
+        log(f"{SURVEILLANCE} exited {listed}" + ("" if listed == 0 else " (the pass goes on)"))
+    except OSError as exc:
+        log(f"cannot start {SURVEILLANCE}: {exc}; the pass goes on")
     if code != 0:
         meaning = _INGESTOR_EXITS.get(code, "unexpected exit code")
         log(f"{INGESTOR} exited {code} ({meaning}); the pass ends")

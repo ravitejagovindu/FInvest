@@ -20,6 +20,11 @@ from pathlib import Path
 from . import memory
 
 INDEX_SYMBOL = "NIFTY50_INDEX"
+# The NSE surveillance lists a complete snapshot holds (the surveillance updater's).
+SURVEILLANCE_LISTS = ("ASM_LT", "ASM_ST", "GSM")
+# The India time the market opens: a snapshot dated the next session counts for
+# the session before only when all its lists were fetched before it.
+SURVEILLANCE_OPEN = "09:15"
 
 # open, high, low and close are adjusted; traded_as is the name on that date.
 Bar = namedtuple(
@@ -102,6 +107,93 @@ def holidays(db_path):
     except sqlite3.Error:
         return set()
     return {row[0] for row in rows if row[0]}
+
+
+def _complete_snapshots(conn):
+    """The snapshots that have an OK log row for every surveillance list, oldest
+    first, as (snapshot date, the latest fetched_at of those rows)."""
+    marks = _marks(SURVEILLANCE_LISTS)
+    rows = conn.execute(
+        "SELECT snapshot_date, MAX(fetched_at) FROM surveillance_log "
+        f"WHERE status = 'OK' AND list IN ({marks}) "
+        "GROUP BY snapshot_date HAVING COUNT(DISTINCT list) = ? "
+        "ORDER BY snapshot_date",
+        (*SURVEILLANCE_LISTS, len(SURVEILLANCE_LISTS)),
+    ).fetchall()
+    return [(row[0], row[1] or "") for row in rows]
+
+
+def _snapshot_symbols(conn, snapshot_date):
+    rows = conn.execute(
+        "SELECT DISTINCT symbol FROM surveillance_daily WHERE snapshot_date = ?",
+        (snapshot_date,),
+    ).fetchall()
+    return frozenset(row[0].strip().upper() for row in rows if row[0])
+
+
+def surveillance(db_path, session):
+    """The symbols on any surveillance list (ASM_LT, ASM_ST, GSM) for a session,
+    or None when there is no complete snapshot for it.
+
+    The snapshot taken on the session's date is used; when there is no complete
+    one, the first complete snapshot taken after it and before the next session
+    (the morning pass): one dated before the next session's date, or dated that
+    date with every list fetched before the market opens (SURVEILLANCE_OPEN).
+    With no next session yet, any later one. A snapshot is complete when every
+    list has an OK log row for its date. Always read from the file, never from a
+    copy in memory. A file without the tables gives None.
+    """
+    session = _day(session)
+    path = Path(db_path)
+    if not path.is_file():
+        return None
+    try:
+        with closing(_connect(path)) as conn:
+            complete = _complete_snapshots(conn)
+            if not complete:
+                return None
+            if any(day == session for day, _ in complete):
+                return _snapshot_symbols(conn, session)
+            following = conn.execute(
+                "SELECT MIN(trade_date) FROM market_data_lake "
+                "WHERE symbol = ? AND trade_date > ?",
+                (INDEX_SYMBOL, session),
+            ).fetchone()[0]
+            for day, fetched in complete:
+                if day <= session:
+                    continue
+                if (
+                    following is None
+                    or day < following
+                    or (day == following and fetched < f"{day}T{SURVEILLANCE_OPEN}")
+                ):
+                    return _snapshot_symbols(conn, day)
+                break
+    except sqlite3.Error:
+        return None
+    return None
+
+
+def surveillance_latest(db_path, on_or_before=None):
+    """The latest complete surveillance snapshot taken on or before a date (any
+    date when on_or_before is None), as (snapshot date, frozenset of symbols),
+    or None when there is none. Always read from the file. A file without the
+    tables gives None."""
+    limit = None if on_or_before is None else _day(on_or_before)
+    path = Path(db_path)
+    if not path.is_file():
+        return None
+    try:
+        with closing(_connect(path)) as conn:
+            found = [
+                day for day, _ in _complete_snapshots(conn)
+                if limit is None or day <= limit
+            ]
+            if not found:
+                return None
+            return found[-1], _snapshot_symbols(conn, found[-1])
+    except sqlite3.Error:
+        return None
 
 
 def sessions(db_path, as_of, start=None, end=None):

@@ -32,6 +32,7 @@ from pathlib import Path
 
 from core.config import loader
 from core.data.accounts import store
+from core.data.market import reader
 from core.engine import api as engine
 from core.strategies import registry
 
@@ -261,8 +262,13 @@ def _propose(conn, session, strategy_ids, market, universe, reuse=False):
     """Each strategy proposes once for the session; a non-empty answer is saved.
 
     With reuse, a strategy that already has proposals stored for the session
-    does not propose again.
+    does not propose again. The universe gets the session's surveillance set
+    (None when the session has no complete snapshot: nothing is excluded).
     """
+    universe = {
+        **universe,
+        "surveillance": reader.surveillance(market["db_path"], session),
+    }
     for strategy_id in sorted(strategy_ids):
         if reuse and store.proposals(conn, session, strategy_id):
             continue

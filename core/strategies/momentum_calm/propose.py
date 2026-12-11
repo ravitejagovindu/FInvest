@@ -23,7 +23,9 @@ def propose(as_of, market, universe):
     """The stocks to buy on as_of, best first.
 
     market is {"db_path", "ref_dir"}; universe is {"adtv_window_days",
-    "min_adtv_cr", "min_listing_age_trading_days"}. Each proposal is a dict with
+    "min_adtv_cr", "min_listing_age_trading_days", "exclude_surveillance",
+    "surveillance"} (surveillance: the session's set of listed symbols, or
+    None). Each proposal is a dict with
     symbol, rank, reference_price, stop and details (JSON text). Empty when
     as_of is not a signal day or the calendar is shorter than ret_long sessions.
     """
@@ -62,6 +64,9 @@ def _seen(db_path, ref_dir, as_of, universe, index_first, window_start):
             min_listing_age_trading_days=universe["min_listing_age_trading_days"],
             adtv_window_days=universe["adtv_window_days"],
             min_adtv_cr=universe["min_adtv_cr"],
+            symbol=symbol,
+            surveillance=universe["surveillance"],
+            exclude_surveillance=universe["exclude_surveillance"],
         ):
             continue
         closes = candidate.history(bars, window_start)

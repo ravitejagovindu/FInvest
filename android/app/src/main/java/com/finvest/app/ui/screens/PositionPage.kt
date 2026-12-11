@@ -33,12 +33,14 @@ import com.finvest.app.ui.components.Monogram
 import com.finvest.app.ui.components.NoticeCard
 import com.finvest.app.ui.components.PageFrame
 import com.finvest.app.ui.components.PriceMeter
+import com.finvest.app.ui.components.SurveillanceChip
 import com.finvest.app.ui.components.goldPill
 import com.finvest.app.ui.components.pill
 import com.finvest.app.ui.theme.FTheme
 import com.finvest.app.ui.theme.FType
 import com.finvest.app.util.Figures
 import com.finvest.app.util.Format
+import com.finvest.app.util.SurveillanceWords
 
 /** The position page: value and P&L, the price meter, the facts and a short history. */
 @Composable
@@ -69,7 +71,10 @@ fun PositionPage(vm: AppViewModel, positionId: String, onBack: () -> Unit) {
         }
 
         FCard(Modifier.fillMaxWidth()) {
-            Text("Stop, entry and last close", style = FType.label, color = c.muted, modifier = Modifier.padding(bottom = 14.dp))
+            Row(Modifier.fillMaxWidth().padding(bottom = 14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Stop, entry and last close", style = FType.label, color = c.muted, modifier = Modifier.weight(1f))
+                if (SurveillanceWords.showChip(p)) SurveillanceChip()
+            }
             PriceMeter(p.currentStop, p.entryPrice, p.lastClose, showEntryTick = false)
             Row(Modifier.fillMaxWidth().padding(top = 14.dp)) {
                 MeterLabel("Stop", Format.price(p.currentStop), c.loss, Modifier.weight(1f), TextAlign.Start)
