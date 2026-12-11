@@ -8,6 +8,10 @@ passed and has not run today. A pass is scripts.run_pass's: the register step
 and the calendar updater (their exit codes are only logged), then the ingestor, and the runner only
 if the ingestor exited 0, all while holding the pass lock. When another pass
 holds the lock, the slot is skipped and logged. It never opens a database.
+
+It holds the scheduler lock (scheduler.lock in the data folder) for as long as
+it runs. If another scheduler holds it, it logs "a scheduler is already
+running" and exits 7, doing nothing else. Exit 2 if it cannot start.
 """
 
 import argparse
@@ -17,12 +21,15 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from core.config import loader
+from core.data.accounts import api as accounts_api
 
 from scripts import run_pass as pass_code
 
 INDIA = timezone(timedelta(hours=5, minutes=30))
 
 CHECK_SECONDS = 60
+
+LOCK_HELD = 7
 
 
 def now():
@@ -103,10 +110,15 @@ def main(argv=None):
         return 2
     data_dir = Path(args.data_dir).resolve()
     log = Logger(data_dir)
-    try:
-        serve(data_dir, config_path, slots, log)
-    except KeyboardInterrupt:
-        log("scheduler stopped (interrupted)")
+    lock = accounts_api.try_scheduler_lock(data_dir)
+    if lock is None:
+        log("a scheduler is already running")
+        return LOCK_HELD
+    with lock:
+        try:
+            serve(data_dir, config_path, slots, log)
+        except KeyboardInterrupt:
+            log("scheduler stopped (interrupted)")
     return 0
 
 
