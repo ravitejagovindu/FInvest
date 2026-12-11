@@ -14,7 +14,7 @@ from core.strategies import registry
 from . import metrics, results
 from .integrity import api as integrity
 
-# The strategies a backtest can run (the registry's), in the order they run.
+# The strategies a backtest can run (the registry's).
 _STRATEGIES = tuple(registry.modules().values())
 
 # The account's numbers when it is created and an argument is not given.
@@ -49,7 +49,7 @@ def run_backtest(
     account_id,
     config_path,
     account_details,
-    strategies=None,
+    strategy,
     picker=None,
     in_memory=False,
     market_loaded=False,
@@ -62,7 +62,7 @@ def run_backtest(
     and the list of failed checks. Raises Refused, with nothing written, if the
     run cannot be made.
 
-    strategies: the strategy ids the run uses (None: every registered one).
+    strategy: the one strategy id the run uses (required).
     picker: called as picker(strategy, session, found, market, universe); the
     list it returns replaces the strategy's proposals for the session.
     in_memory: the accounts store is opened in memory, no run folder is written
@@ -74,7 +74,7 @@ def run_backtest(
     db_path = data_dir / "market.db"
     market = {"db_path": str(db_path), "ref_dir": str(data_dir / "reference")}
     folder = data_dir / "runs" / name
-    chosen = _chosen(strategies)
+    chosen = _chosen(strategy)
 
     if not in_memory:
         if name in ("", ".", "..") or Path(name).name != name:
@@ -131,7 +131,7 @@ def run_backtest(
             run = {
                 "name": name,
                 "account_id": account_id,
-                "strategy_id": ",".join(s.ID for s in chosen),
+                "strategy_id": chosen.ID,
                 "start": start,
                 "end": end,
                 "sessions": len(sessions),
@@ -144,18 +144,14 @@ def run_backtest(
     return Outcome(folder, failures)
 
 
-def _chosen(strategy_ids):
-    """The api modules of the strategies asked for, in the registered order."""
-    if strategy_ids is None:
-        return _STRATEGIES
-    asked = set(strategy_ids)
+def _chosen(strategy_id):
+    """The api module of the one strategy asked for."""
+    if not isinstance(strategy_id, str) or not strategy_id:
+        raise Refused("exactly one strategy id is needed")
     known = registered()
-    unknown = sorted(asked - set(known))
-    if unknown:
-        raise Refused(f"unknown strategies {unknown}; known: {sorted(known)}")
-    if not asked:
-        raise Refused("no strategy asked for")
-    return tuple(s for s in _STRATEGIES if s.ID in asked)
+    if strategy_id not in known:
+        raise Refused(f"unknown strategy {strategy_id!r}; known: {sorted(known)}")
+    return known[strategy_id]
 
 
 def _in_memory_summary(conn, account):
@@ -175,7 +171,7 @@ def _day(label, value):
         raise Refused(f"the {label} {value!r} is not an ISO date") from None
 
 
-def _set_up_account(conn, account_id, start, details, strategies):
+def _set_up_account(conn, account_id, start, details, strategy):
     """The account's row as a dict, created if new, with its history cleared."""
     unknown = set(details) - set(_DEFAULTS)
     if unknown:
@@ -186,8 +182,7 @@ def _set_up_account(conn, account_id, start, details, strategies):
         store.create_account(
             conn, account_id, account_id, _MODE, start, **{**_DEFAULTS, **given}
         )
-        for strategy in strategies:
-            store.attach_strategy(conn, account_id, strategy.ID, start)
+        store.attach_strategy(conn, account_id, strategy.ID, start)
         saved = _account_row(conn, account_id)
     else:
         if saved["mode"] != _MODE:
@@ -206,11 +201,10 @@ def _set_up_account(conn, account_id, start, details, strategies):
                 f"{'; '.join(differing)}. Use another account id for these"
             )
         attached = {s.strategy_id for s in store.account_strategies(conn, account_id)}
-        asked = {s.ID for s in strategies}
-        if attached != asked:
+        if attached != {strategy.ID}:
             raise Refused(
                 f"account {account_id} runs {sorted(attached)}, not "
-                f"{sorted(asked)}. Use another account id"
+                f"{[strategy.ID]}. Use another account id"
             )
     store.clear_history(conn, account_id)
     return saved
@@ -232,7 +226,7 @@ def _run_session(
     settings,
     universe,
     market,
-    strategies,
+    strategy,
     picker,
 ):
     """One session: propose, run the Engine, and save the day once."""
@@ -253,13 +247,12 @@ def _run_session(
         **universe,
         "surveillance": reader.surveillance(market["db_path"], session),
     }
-    for strategy in strategies:
-        found = strategy.propose(session, market, universe)
-        if picker is not None:
-            found = picker(strategy, session, found, market, universe)
-        if found:
-            store.save_proposals(conn, strategy.ID, session, found)
-    proposals = [row._asdict() for row in store.proposals(conn, session)]
+    found = strategy.propose(session, market, universe)
+    if picker is not None:
+        found = picker(strategy, session, found, market, universe)
+    if found:
+        store.save_proposals(conn, strategy.ID, session, found)
+    proposals = [row._asdict() for row in store.proposals(conn, session, strategy.ID)]
     changes = engine.run_day(
         session,
         previous_day,
@@ -267,7 +260,7 @@ def _run_session(
         positions,
         tickets,
         proposals,
-        {strategy.ID: strategy.EXIT for strategy in strategies},
+        {strategy.ID: strategy.EXIT},
         settings,
         market,
     )
