@@ -1,7 +1,7 @@
 """The command line: python -m core.backtesting.validation.
 
 python -m core.backtesting.validation --strategy <id> --backtest-dir <Backtest_Data>
-    --live-dir <Live_Data> [--runs N]
+    --live-dir <Live_Data> [--market <name>] [--runs N]
 
 Exit 0 when a result was written (passed or not), 2 when it cannot start.
 """
@@ -20,6 +20,7 @@ def main(arguments=None):
     parser.add_argument("--strategy", required=True, help="the strategy id")
     parser.add_argument("--backtest-dir", required=True, help="the backtest data folder")
     parser.add_argument("--live-dir", required=True, help="the folder of the live accounts file")
+    parser.add_argument("--market", default="india", help="the market to validate in")
     parser.add_argument(
         "--runs", type=int, default=None,
         help="random runs (default: the config's [validation] random_runs)",
@@ -27,7 +28,8 @@ def main(arguments=None):
     given = parser.parse_args(arguments)
     try:
         result = validate_strategy(
-            given.strategy, given.backtest_dir, given.live_dir, given.runs
+            given.strategy, given.backtest_dir, given.live_dir, given.runs,
+            market_name=given.market,
         )
     except CannotStart as error:
         print(f"cannot start: {error}", flush=True)

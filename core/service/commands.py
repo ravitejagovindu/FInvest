@@ -18,22 +18,19 @@ from .reads import (
     user_row,
 )
 
-# The cost values a new account may set; a missing one comes from the cost
-# defaults. Percentages are at most 100.
-_COST_PCT_KEYS = {key for key in store.COST_KEYS if key.endswith("_pct")}
-
-
-def _costs(given, defaults):
-    """The new account's eight cost values: given over the defaults."""
+def _costs(given, defaults, cost_keys):
+    """The new account's cost values (the market's cost keys): given over the
+    defaults. Percentages are at most 100."""
+    pct_keys = {key for key in cost_keys if key.endswith("_pct")}
     if given is None:
         given = {}
     if not isinstance(given, dict):
         raise Invalid("bad_costs", "costs must be an object of cost values")
-    unknown = sorted(set(given) - set(store.COST_KEYS))
+    unknown = sorted(set(given) - set(cost_keys))
     if unknown:
         raise Invalid("bad_costs", f"unknown cost keys {unknown}")
     result = {}
-    for key in store.COST_KEYS:
+    for key in cost_keys:
         value = given.get(key, None if defaults is None else defaults.get(key))
         if value is None:
             raise Invalid("bad_costs", f"no value for the cost {key}")
@@ -42,17 +39,17 @@ def _costs(given, defaults):
             and not isinstance(value, bool)
             and math.isfinite(value)
             and value >= 0
-            and (key not in _COST_PCT_KEYS or value <= 100)
+            and (key not in pct_keys or value <= 100)
         )
         if not ok:
-            limit = "from 0 to 100" if key in _COST_PCT_KEYS else "0 or more"
+            limit = "from 0 to 100" if key in pct_keys else "0 or more"
             raise Invalid("bad_costs", f"the cost {key} must be a number {limit}")
         result[key] = float(value)
     return result
 
 
-def _today():
-    return markets.market(markets.HOME).clock.today()
+def _today(the_market):
+    return the_market.clock.today()
 
 
 def _number(name, value, top=None):
@@ -81,10 +78,17 @@ def create_account(
     strategy_id,
     start_date=None,
     costs=None,
+    market=markets.HOME,
 ):
-    """Create an active account of the user running one strategy; returns it
-    as get_account. costs holds any of the eight cost values; a missing one
-    comes from the cost defaults. Names are unique per user."""
+    """Create an active account of the user in a market (default india) running
+    one strategy; returns it as get_account. The strategy must be active and
+    approved for that market. costs holds any of the market's cost values; a
+    missing one comes from that market's cost defaults. Names are unique per
+    user."""
+    try:
+        the_market = markets.market(market)
+    except ValueError as error:
+        raise Invalid("bad_market", str(error)) from None
     if mode not in ("paper", "live"):
         raise Invalid("bad_mode", "mode must be paper or live")
     if mode == "live" and not store.LIVE_ENABLED:
@@ -108,11 +112,13 @@ def create_account(
 
     with connect(data_dir) as conn:
         owner = user_row(conn, user)
-        account_costs = _costs(costs, store.cost_defaults(conn))
+        account_costs = _costs(
+            costs, store.cost_defaults(conn, the_market.name), the_market.cost_keys
+        )
         taken = {row.name.lower() for row in own_accounts(conn, user)}
         if name.lower() in taken:
             raise Refused("name_taken", f"an account named {name!r} already exists")
-        strategy = store.strategy(conn, strategy_id)
+        strategy = store.strategy(conn, strategy_id, the_market.name)
         if strategy is None:
             raise NotFound("strategy_not_found", f"no strategy {strategy_id!r}")
         if not getattr(strategy, "active", 1):
@@ -120,13 +126,13 @@ def create_account(
                 "strategy_inactive",
                 f"{strategy.name} is no longer supported; choose another strategy",
             )
-        if mode == "paper" and strategy.backtest_status != "Approved":
+        if strategy.backtest_status != "Approved":
             raise Refused(
                 "strategy_not_approved",
-                f"{strategy.name} has not passed its backtest (status "
-                f"{strategy.backtest_status})",
+                f"{strategy.name} has not passed its backtest in {the_market.name} "
+                f"(status {strategy.backtest_status})",
             )
-        today = _today()
+        today = _today(the_market)
         if start_date is None:
             start = today
         else:
@@ -161,6 +167,7 @@ def create_account(
             max_sector_pct,
             user_id=owner.user_id,
             costs=account_costs,
+            market=the_market.name,
         )
         try:
             store.attach_strategy(

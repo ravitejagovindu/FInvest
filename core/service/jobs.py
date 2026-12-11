@@ -9,7 +9,7 @@ from core.data.accounts import store
 from core.data.market import reader as market
 from core.markets import api as markets
 
-from .reads import Invalid, NotFound, Refused, connect, own_accounts, owner_only
+from .reads import Invalid, NotFound, Refused, connect, market_dir, own_accounts, owner_only
 
 _RUN_FIELDS = ("run_date", "started", "finished", "retries", "status", "outcome", "message")
 _SEALED_MESSAGE = "closed by owner: the run did not finish, the prices were loaded"
@@ -21,13 +21,18 @@ def _now_text():
     return markets.market(markets.HOME).clock.now().replace(microsecond=0, tzinfo=None).isoformat()
 
 
+def _folder(data_dir):
+    """The home market's folder (the jobs are India's)."""
+    return market_dir(data_dir, markets.HOME)
+
+
 def _seal(data_dir):
-    return market.sealed_through(Path(data_dir) / "market.db")
+    return market.sealed_through(_folder(data_dir) / "market.db")
 
 
 def _surveillance_through(data_dir):
     """The date of the latest complete surveillance snapshot, or None."""
-    found = market.surveillance_latest(Path(data_dir) / "market.db")
+    found = market.surveillance_latest(_folder(data_dir) / "market.db")
     return None if found is None else found[0]
 
 
@@ -43,7 +48,7 @@ def _last_failures(data_dir):
     """The runner's last-failure record by account id. A missing or unreadable
     file, or an entry that is not well formed, counts as no failure."""
     try:
-        with open(Path(data_dir) / _FAILURES_FILE, encoding="utf-8") as handle:
+        with open(_folder(data_dir) / _FAILURES_FILE, encoding="utf-8") as handle:
             entries = json.load(handle)
     except (OSError, ValueError):
         return {}
@@ -66,7 +71,7 @@ def _text(value):
 
 
 def _success_dates(conn):
-    return [row.run_date for row in store.job_runs(conn, status="SUCCESS")]
+    return [row.run_date for row in store.job_runs(conn, status="SUCCESS", market=markets.HOME)]
 
 
 def _progress(conn, account, success_dates):
@@ -83,8 +88,8 @@ def jobs(data_dir, user, limit=10):
     if not isinstance(limit, int) or isinstance(limit, bool) or limit < 1:
         raise Invalid("bad_limit", "limit must be a whole number, 1 or more")
     with connect(data_dir) as conn:
-        running = accounts_api.is_locked(data_dir)
-        rows = store.job_runs(conn)
+        running = accounts_api.is_locked(_folder(data_dir))
+        rows = store.job_runs(conn, market=markets.HOME)
         in_progress = any(row.status == "IN_PROGRESS" for row in rows)
         success_dates = [row.run_date for row in rows if row.status == "SUCCESS"]
         failures = _last_failures(data_dir)
@@ -120,11 +125,11 @@ def clear_stuck_run(data_dir, user):
     """
     with connect(data_dir) as conn:
         owner_only(conn, user)
-        lock = accounts_api.try_lock(data_dir)
+        lock = accounts_api.try_lock(_folder(data_dir))
         if lock is None:
             _refuse_running()
         with lock:
-            stuck = store.job_runs(conn, status="IN_PROGRESS")
+            stuck = store.job_runs(conn, status="IN_PROGRESS", market=markets.HOME)
             if not stuck:
                 raise Refused("no_stuck_run", "no run is in progress")
             seal = _seal(data_dir)
@@ -142,7 +147,7 @@ def clear_stuck_run(data_dir, user):
                         outcome="CLEARED", message=_CLEARED_MESSAGE,
                     )
                 changed.append(row.row_id)
-            rows = {row.row_id: row for row in store.job_runs(conn)}
+            rows = {row.row_id: row for row in store.job_runs(conn, market=markets.HOME)}
             return [_run_dict(rows[row_id]) for row_id in changed]
 
 
@@ -151,7 +156,7 @@ def run_pass_allowed(data_dir, user):
     the lock; otherwise None."""
     with connect(data_dir) as conn:
         owner_only(conn, user)
-    if accounts_api.is_locked(data_dir):
+    if accounts_api.is_locked(_folder(data_dir)):
         _refuse_running()
 
 
@@ -168,7 +173,7 @@ def catch_up_allowed(data_dir, user, account_id):
             raise NotFound("account_not_found", f"no account {account_id!r}")
         if account.status != "active":
             raise Refused("account_not_active", f"account {account_id} is not active")
-        if accounts_api.is_locked(data_dir):
+        if accounts_api.is_locked(_folder(data_dir)):
             _refuse_running()
         _, behind = _progress(conn, account, _success_dates(conn))
         if not behind:
