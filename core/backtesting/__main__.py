@@ -17,6 +17,7 @@ def main(arguments=None):
     parser.add_argument("--data-dir", required=True, help="the data folder")
     parser.add_argument("--account", default="backtest", help="account id")
     parser.add_argument("--config", help="path to the shared config")
+    parser.add_argument("--market", default="india", help="the market the run is in")
     parser.add_argument(
         "--strategy",
         required=True,
@@ -50,6 +51,7 @@ def main(arguments=None):
             given.config,
             details,
             strategy=given.strategy,
+            market_name=given.market,
         )
     except Refused as error:
         parser.exit(1, f"refused: {error}\n")

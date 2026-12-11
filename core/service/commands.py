@@ -2,9 +2,10 @@
 
 import math
 import re
-from datetime import date, datetime, timedelta, timezone
+from datetime import date, datetime
 
 from core.data.accounts import store
+from core.markets import api as markets
 
 from .reads import (
     Invalid,
@@ -51,7 +52,7 @@ def _costs(given, defaults):
 
 
 def _today():
-    return datetime.now(timezone(timedelta(hours=5, minutes=30))).date()
+    return markets.market(markets.HOME).clock.today()
 
 
 def _number(name, value, top=None):

@@ -51,7 +51,7 @@ def step_position(position, as_of, is_new, exit_settings, settings, market):
     if bar.low <= stop:
         gapped = [GAP_THROUGH_STOP] if bar.open < stop else []
         sale = close_position(
-            position, as_of, min(bar.open, stop), STOP_HIT, settings, gapped
+            position, as_of, min(bar.open, stop), STOP_HIT, settings, market, gapped
         )
         return Stepped(position, sale, cash + sale.proceeds, flags + gapped)
 
@@ -76,14 +76,16 @@ def step_position(position, as_of, is_new, exit_settings, settings, market):
     return Stepped(position, None, cash, flags + list(result.flags))
 
 
-def close_position(position, as_of, price_before_slippage, reason, settings, flags=()):
+def close_position(
+    position, as_of, price_before_slippage, reason, settings, market, flags=()
+):
     """Sell the whole position: its fill row, closed-trade row and cash proceeds."""
     price = price_before_slippage * (
         1 - settings["execution"]["exit_slippage_pct"] / 100
     )
     shares = position["shares_remaining"]
     value = shares * price
-    sell_costs = risks.sell_cost(value, settings["costs"])
+    sell_costs = risks.sell_cost(value, settings["costs"], market["name"])
     costs = position["costs_paid"] + sell_costs
     # The position's own gross_pnl holds the gain on fractional shares paid in cash.
     gross = position["gross_pnl"] + (price - position["entry_price"]) * shares
@@ -139,6 +141,7 @@ def _without_bar(position, as_of, settings, market):
         position["last_close"],
         SYMBOL_NO_BARS,
         settings,
+        market,
         [SYMBOL_NO_BARS],
     )
     return Stepped(position, sale, sale.proceeds, [SYMBOL_NO_BARS])

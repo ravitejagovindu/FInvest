@@ -22,7 +22,9 @@ def fill_ticket(ticket, as_of, account, equity, cash, held, exit_settings, setti
     execution = settings["execution"]
     symbol, stop = ticket["symbol"], ticket["stop"]
 
-    if reader.traded_non_eq(db_path, ref_dir, symbol, as_of, as_of):
+    if reader.traded_in_series(
+        db_path, ref_dir, symbol, as_of, as_of, market["restricted_series"]
+    ):
         return _blocked(ticket, "NOT_EQ_SERIES_AT_FILL", cash)
     today = reader.bars(db_path, ref_dir, symbol, as_of, start=as_of)
     if not today or held:
@@ -50,7 +52,7 @@ def fill_ticket(ticket, as_of, account, equity, cash, held, exit_settings, setti
         return _blocked(ticket, size.reason, cash)
 
     shares = size.shares
-    costs = risks.buy_cost(shares * price, settings["costs"])
+    costs = risks.buy_cost(shares * price, settings["costs"], market["name"])
     rule = exit_settings[ticket["strategy_id"]]["rule"]
     state = exits.initial_state(rule, price)
     position_id = f"{account['account_id']}:{ticket['strategy_id']}:{symbol}:{as_of}"

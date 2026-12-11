@@ -41,26 +41,10 @@ _TIMES = (
 )
 
 _SCHEMA = {
-    "costs": {
-        "stt_buy_pct": _PCT,
-        "stt_sell_pct": _PCT,
-        "stamp_duty_buy_pct": _PCT,
-        "exchange_txn_pct": _PCT,
-        "sebi_fee_pct": _PCT,
-        "gst_pct": _PCT,
-        "dp_charge_per_sell_inr": _INR,
-        "brokerage_per_order_inr": _INR,
-    },
     "execution": {
         "entry_slippage_pct": _PCT,
         "exit_slippage_pct": _PCT,
         "max_entry_gap_up_pct": _PCT_ABOVE_ZERO,
-    },
-    "universe": {
-        "adtv_window_days": _COUNT,
-        "min_adtv_cr": _ABOVE_ZERO,
-        "min_listing_age_trading_days": _COUNT,
-        "exclude_surveillance": _BOOL,
     },
     "engine": {
         "stale_exit_sessions": _COUNT,

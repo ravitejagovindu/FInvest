@@ -47,7 +47,9 @@ def admit(proposals, as_of, account, equity, open_positions, market):
     for proposal in proposals:
         ticket = _ticket(proposal, as_of, account, ref_dir)
         key = (proposal["strategy_id"], proposal["symbol"])
-        if reader.traded_non_eq(db_path, ref_dir, proposal["symbol"], as_of, as_of):
+        if reader.traded_in_series(
+            db_path, ref_dir, proposal["symbol"], as_of, as_of, market["restricted_series"]
+        ):
             tickets.append(_blocked(ticket, "NOT_EQ_SERIES", "propose"))
         elif key in seen:
             duplicates.append(_blocked(ticket, "DUPLICATE_PROPOSAL", "propose"))

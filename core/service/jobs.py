@@ -2,16 +2,15 @@
 a pass may start, and whether one account may be caught up."""
 
 import json
-from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from core.data.accounts import api as accounts_api
 from core.data.accounts import store
 from core.data.market import reader as market
+from core.markets import api as markets
 
 from .reads import Invalid, NotFound, Refused, connect, own_accounts, owner_only
 
-_INDIA = timezone(timedelta(hours=5, minutes=30))
 _RUN_FIELDS = ("run_date", "started", "finished", "retries", "status", "outcome", "message")
 _SEALED_MESSAGE = "closed by owner: the run did not finish, the prices were loaded"
 _CLEARED_MESSAGE = "cleared by owner: the run did not finish"
@@ -19,7 +18,7 @@ _FAILURES_FILE = "account_failures.json"  # written by the runner only
 
 
 def _now_text():
-    return datetime.now(_INDIA).replace(microsecond=0, tzinfo=None).isoformat()
+    return markets.market(markets.HOME).clock.now().replace(microsecond=0, tzinfo=None).isoformat()
 
 
 def _seal(data_dir):

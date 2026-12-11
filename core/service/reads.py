@@ -2,17 +2,16 @@
 
 import json
 from contextlib import closing, contextmanager
-from datetime import date, datetime, timedelta, timezone
+from datetime import date, timedelta
 from pathlib import Path
 
 from core.config import loader
 from core.data.accounts import store
 from core.data.market import reader as market
+from core.markets import api as markets
 
 # The layout the door opens the live accounts file with.
 LAYOUT = 6
-
-_INDIA = timezone(timedelta(hours=5, minutes=30))
 
 
 class ServiceError(Exception):
@@ -37,9 +36,9 @@ class Invalid(ServiceError):
 
 
 def config_costs():
-    """The config's [costs] values, read only (used only when the accounts file
-    is upgraded through layout 5)."""
-    return dict(loader.load(Path(loader.__file__).with_name("shared.toml"))["costs"])
+    """India's [costs] values, from its market, read only (used only when the
+    accounts file is upgraded through layout 5)."""
+    return dict(markets.market("india").settings["costs"])
 
 
 def config_today_from(path=None):
@@ -377,9 +376,8 @@ def benchmark(data_dir, start, end):
         raise NotFound("no_market", f"there is no market database at {path}")
     if start > end:
         return []
-    bars = market.bars(
-        path, Path(data_dir) / "reference", market.INDEX_SYMBOL, end, start=start
-    )
+    symbol = markets.market("india").benchmark["symbol"]
+    bars = market.bars(path, Path(data_dir) / "reference", symbol, end, start=start)
     return [{"date": bar.trade_date, "close": bar.close} for bar in bars]
 
 
@@ -401,7 +399,7 @@ def _expected_through(data_dir):
     if not path.is_file():
         return None
     return expected_through(
-        market.holidays(path), datetime.now(_INDIA), config_today_from()
+        market.holidays(path), markets.market(markets.HOME).clock.now(), config_today_from()
     )
 
 
