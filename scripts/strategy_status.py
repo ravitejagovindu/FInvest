@@ -1,12 +1,13 @@
 """Strategy status: registers a strategy and sets its backtest and paper status.
 
 python -m scripts.strategy_status --data-dir <folder> --strategy <id>
-    [--backtest <status>] [--paper <status>]
+    [--market <name>] [--backtest <status>] [--paper <status>]
 python -m scripts.strategy_status --data-dir <folder> --strategy <id>
-    --record-validation <file>
+    [--market <name>] --record-validation <file>
 
-Opens the accounts file with layout 6, saves the strategy's row from its
-description, then sets the statuses given (Not started, Testing or Approved).
+Opens the accounts file with layout 7, saves the strategy's row from its
+description, then sets the statuses given (Not started, Testing or Approved)
+in the market's row (default india).
 A backtest status of Approved is refused unless the row's latest validation
 Passed for its current settings (validated_version equals current_version):
 the store's shared approval check, which the door uses too.
@@ -40,8 +41,8 @@ def log(text):
 
 
 def config_costs():
-    """India's [costs], from its market (used only to upgrade the accounts layout)."""
-    return dict(markets.market("india").settings["costs"])
+    """The home market's [costs] (used only to upgrade the accounts layout)."""
+    return dict(markets.market(markets.HOME).settings["costs"])
 
 
 _RECORD_KEYS = {"verdict", "validated_at", "figures"}
@@ -161,11 +162,17 @@ def main(argv=None):
     parser = argparse.ArgumentParser(prog="python -m scripts.strategy_status")
     parser.add_argument("--data-dir", required=True)
     parser.add_argument("--strategy", required=True)
+    parser.add_argument("--market", default="india")
     parser.add_argument("--backtest")
     parser.add_argument("--paper")
     parser.add_argument("--record-validation")
     args = parser.parse_args(argv)
 
+    try:
+        the_market = markets.market(args.market)
+    except ValueError as exc:
+        log(f"cannot start: {exc}")
+        return 2
     known = {info["strategy_id"]: info for info in registry.registry()}
     if args.strategy not in known:
         log(f"unknown strategy {args.strategy!r}; known: {sorted(known)}")
@@ -191,7 +198,9 @@ def main(argv=None):
     info = known[args.strategy]
     try:
         with closing(
-            store.open_store(data_dir / "accounts.db", layout=6, costs=config_costs)
+            store.open_store(
+                data_dir / "accounts.db", layout=store.LAYOUT_MARKETS, costs=config_costs
+            )
         ) as conn:
             store.save_strategy(
                 conn,
@@ -204,13 +213,16 @@ def main(argv=None):
                 },
             )
             if args.backtest == "Approved":
-                refusal = store.approval_refusal(store.strategy(conn, args.strategy))
+                refusal = store.approval_refusal(
+                    store.strategy(conn, args.strategy, the_market.name)
+                )
                 if refusal is not None:
                     log(f"refused: {refusal}")
                     return 1
             if args.backtest is not None or args.paper is not None:
                 store.set_strategy_status(
-                    conn, args.strategy, backtest=args.backtest, paper=args.paper
+                    conn, args.strategy, backtest=args.backtest, paper=args.paper,
+                    market=the_market.name,
                 )
             if record is not None:
                 store.save_validation(
@@ -220,8 +232,9 @@ def main(argv=None):
                     record["verdict"],
                     record["figures"],
                     at=record["validated_at"],
+                    market=the_market.name,
                 )
-            row = store.strategy(conn, args.strategy)
+            row = store.strategy(conn, args.strategy, the_market.name)
     except (RuntimeError, sqlite3.Error, loader.ConfigError) as exc:
         log(f"cannot start: {exc}")
         return 2

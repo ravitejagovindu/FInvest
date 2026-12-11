@@ -1,15 +1,17 @@
-"""Scheduler: keeps its own clock and starts the updater, the ingestor and the runner.
+"""Scheduler: keeps each market's clock and starts that market's passes.
 
 python -m scripts.scheduler --data-dir <live folder> [--config <file>]
 
-Runs until stopped. At start-up it runs one pass at once; after that it runs a
-pass once for each slot of [scheduler] slots (India time) when the slot has
+Runs until stopped. At start-up it runs one pass of every market at once; after
+that it runs a pass of a market once for each of the market's slots (its
+[schedule] slots, in the market's own time, from the door) when the slot has
 passed and has not run today. A pass is scripts.run_pass's: the register step
-and the calendar updater (their exit codes are only logged), then the ingestor, and the runner only
-if the ingestor exited 0, all while holding the pass lock. When another pass
-holds the lock, the slot is skipped and logged. It never opens a database.
+and the market's calendar updater (their exit codes are only logged), then its
+ingestor, and its runner only if the ingestor exited 0, all while holding the
+market's pass lock. When another pass of the market holds the lock, the slot is
+skipped and logged. It never opens a database.
 
-It holds the scheduler lock (scheduler.lock in the data folder) for as long as
+It holds the scheduler lock (scheduler.lock in the data folder, one for all markets) for as long as
 it runs. If another scheduler holds it, it logs "a scheduler is already
 running" and exits 7, doing nothing else. Exit 2 if it cannot start.
 """
@@ -17,24 +19,23 @@ running" and exits 7, doing nothing else. Exit 2 if it cannot start.
 import argparse
 import sys
 import time
-from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from core.config import loader
 from core.data.accounts import api as accounts_api
+from core.markets import api as markets
 
 from scripts import run_pass as pass_code
-
-INDIA = timezone(timedelta(hours=5, minutes=30))
 
 CHECK_SECONDS = 60
 
 LOCK_HELD = 7
 
 
-def now():
-    """The India time now, without zone."""
-    return datetime.now(INDIA).replace(tzinfo=None)
+def now(the_market=None):
+    """The market's time now, without zone (the home market's by default)."""
+    the_market = the_market or markets.market(markets.HOME)
+    return the_market.clock.now().replace(tzinfo=None)
 
 
 class Logger:
@@ -54,10 +55,19 @@ class Logger:
             file.write(line + "\n")
 
 
-def run_pass(data_dir, config_path, log, what="the start-up pass"):
-    """One locked pass; when the lock is held elsewhere, log that what is skipped."""
-    if not pass_code.locked_pass(data_dir, config_path, log):
-        log(f"{what} skipped: a pass is already running")
+def schedules():
+    """Every market's slots (HH:MM texts), from the door: {market name: slots}."""
+    return {
+        name: tuple(markets.market(name).settings["schedule"]["slots"])
+        for name in markets.names()
+    }
+
+
+def run_pass(data_dir, config_path, log, the_market, what="the start-up pass"):
+    """One locked pass of the market; when its lock is held elsewhere, log that
+    what is skipped."""
+    if not pass_code.locked_pass(data_dir, config_path, log, the_market):
+        log(f"{what} of {the_market.name} skipped: a pass is already running")
 
 
 def passed_slots(slots, moment):
@@ -66,31 +76,43 @@ def passed_slots(slots, moment):
     return {slot for slot in slots if slot <= clock}
 
 
-def serve(data_dir, config_path, slots, log, check_seconds=CHECK_SECONDS, clock=now,
+def serve(data_dir, config_path, log, check_seconds=CHECK_SECONDS, clock=now,
           sleep=time.sleep, stop=lambda: False):
-    """Run a pass at once, then a pass whenever a slot has newly passed.
+    """Run a pass of each market at once, then a pass of a market whenever one of
+    its slots has newly passed by its own clock (clock(market) is its time).
 
     Slots that have passed when it starts count as done. A slot is only counted
-    for the day it belongs to; the record starts again each day. Returns when
-    stop() is true.
+    for the day it belongs to; each market's record starts again each day. Returns
+    when stop() is true.
     """
-    moment = clock()
-    day, done = moment.date(), passed_slots(slots, moment)
-    log(f"scheduler started, slots {', '.join(sorted(slots))} (India time)")
-    run_pass(data_dir, config_path, log)
+    found = {name: markets.market(name) for name in markets.names()}
+    state = {}
+    for name, the_market in found.items():
+        slots = tuple(the_market.settings["schedule"]["slots"])
+        moment = clock(the_market)
+        state[name] = [moment.date(), passed_slots(slots, moment), slots]
+        log(
+            f"scheduler started, {name} slots {', '.join(sorted(slots))} "
+            f"({name} time)"
+        )
+    for name, the_market in found.items():
+        run_pass(data_dir, config_path, log, the_market)
     while not stop():
         sleep(check_seconds)
         if stop():
             break
-        moment = clock()
-        if moment.date() != day:
-            day, done = moment.date(), set()
-        due = passed_slots(slots, moment) - done
-        if due:
-            done |= due
-            slot = ", ".join(sorted(due))
-            log(f"slot {slot} reached")
-            run_pass(data_dir, config_path, log, f"slot {slot}")
+        for name, the_market in found.items():
+            day, done, slots = state[name]
+            moment = clock(the_market)
+            if moment.date() != day:
+                state[name][0] = moment.date()
+                done = state[name][1] = set()
+            due = passed_slots(slots, moment) - done
+            if due:
+                done |= due
+                slot = ", ".join(sorted(due))
+                log(f"{name} slot {slot} reached")
+                run_pass(data_dir, config_path, log, the_market, f"slot {slot}")
     log("scheduler stopped")
 
 
@@ -104,7 +126,7 @@ def main(argv=None):
         args.config or Path(loader.__file__).with_name("shared.toml")
     ).resolve()
     try:
-        slots = tuple(loader.load(config_path)["scheduler"]["slots"])
+        loader.load(config_path)  # a bad config stops the scheduler, not each pass
     except loader.ConfigError as exc:
         print(f"cannot start: {exc}", flush=True)
         return 2
@@ -116,7 +138,7 @@ def main(argv=None):
         return LOCK_HELD
     with lock:
         try:
-            serve(data_dir, config_path, slots, log)
+            serve(data_dir, config_path, log)
         except KeyboardInterrupt:
             log("scheduler stopped (interrupted)")
     return 0

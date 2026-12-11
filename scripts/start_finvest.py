@@ -31,12 +31,10 @@ import time
 import tomllib
 import urllib.error
 import urllib.request
-from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from core.data.accounts import api as accounts_api
-
-INDIA = timezone(timedelta(hours=5, minutes=30))
+from core.markets import api as markets
 
 _REPO_ROOT = Path(__file__).resolve().parent.parent
 
@@ -54,8 +52,8 @@ class SettingsError(Exception):
 
 
 def now():
-    """The India time now, without zone."""
-    return datetime.now(INDIA).replace(tzinfo=None)
+    """The home market's time now, without zone."""
+    return markets.market(markets.HOME).clock.now().replace(tzinfo=None)
 
 
 def read_settings(path):

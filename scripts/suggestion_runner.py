@@ -1,23 +1,27 @@
-"""Suggestion runner: runs every loaded day the active accounts have not done.
+"""Suggestion runner: runs every loaded day the active accounts of a market have not done.
 
-python -m scripts.suggestion_runner --data-dir <live folder> [--config <file>]
-                                    [--account <id>]
+python -m scripts.suggestion_runner --data-dir <live folder> [--market <name>]
+                                    [--config <file>] [--account <id>]
 
-The only writer of account data. For each session an account has not done, it
-runs the strategies' proposals once, then each account's Engine day, in the same
-order as the backtest runner. It only reads job_runs: the days to do are those
-with a SUCCESS row. Exit 0, or 1 if any account failed.
+The only writer of account data. It works for one market (default india): that
+market's folder, its job_runs rows and its accounts. For each session an
+account has not done, it runs the strategies' proposals once, then each
+account's Engine day, in the same order as the backtest runner. It only reads
+job_runs: the days to do are those with a SUCCESS row of the market. Proposals
+are stored and read by (market, strategy, session). An account of another
+market is left alone, with a line in the log saying so. Exit 0, or 1 if any
+account failed.
 
 With --account, only that account is processed (its missing loaded days, in
-order); proposals already stored for a day are reused. An unknown, backtest or
-not-active account exits 2.
+order); proposals already stored for a day are reused. An unknown, backtest,
+not-active or other-market account exits 2.
 
 Each account's fills and sells use its own costs (layout 5 on); at the start of
-each pass the cost defaults are refreshed from the config's [costs]. Backtests
-keep the config's costs.
+each pass the market's cost defaults are refreshed from its [costs]. Backtests
+keep the market's costs.
 
-The runner is the only writer of account_failures.json next to accounts.db: one
-entry per account that failed, {account_id, session, reason, at}. A failure
+The runner is the only writer of account_failures.json in the market's folder: one
+entry per account of the market that failed, {account_id, session, reason, at}. A failure
 writes the account's entry; a day saved removes it.
 """
 
@@ -27,7 +31,6 @@ import os
 import sys
 import tempfile
 from contextlib import closing
-from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from core.config import loader
@@ -42,8 +45,6 @@ _STRATEGIES = registry.modules()
 
 FAILURES_FILE = "account_failures.json"
 
-_INDIA = timezone(timedelta(hours=5, minutes=30))
-
 
 def log(text):
     print(text, flush=True)
@@ -56,8 +57,10 @@ class Failures:
     made is logged and never stops the runner.
     """
 
-    def __init__(self, path):
+    def __init__(self, path, clock=None):
         self.path = None if path is None else Path(path)
+        # clock() is the market's time now; the home market's by default.
+        self._clock = clock or markets.market(markets.HOME).clock.now
 
     def _read(self):
         try:
@@ -95,7 +98,7 @@ class Failures:
                 "account_id": account_id,
                 "session": str(session),
                 "reason": str(reason),
-                "at": datetime.now(_INDIA).replace(microsecond=0, tzinfo=None).isoformat(),
+                "at": self._clock().replace(microsecond=0, tzinfo=None).isoformat(),
             }
         )
         entries.sort(key=lambda e: str(e["account_id"]))
@@ -121,6 +124,7 @@ class Failures:
 def main(argv=None):
     parser = argparse.ArgumentParser(prog="python -m scripts.suggestion_runner")
     parser.add_argument("--data-dir", required=True)
+    parser.add_argument("--market", default="india")
     parser.add_argument("--config")
     parser.add_argument("--account")
     args = parser.parse_args(argv)
@@ -132,41 +136,50 @@ def main(argv=None):
     except loader.ConfigError as exc:
         log(f"cannot start: {exc}")
         return 2
-    db_path = data_dir / "market.db"
+    try:
+        the_market = markets.market(args.market)
+    except ValueError as exc:
+        log(f"cannot start: {exc}")
+        return 2
+    folder = data_dir / the_market.folder
+    db_path = folder / "market.db"
     if not db_path.is_file():
         log(f"cannot start: there is no market database at {db_path}")
         return 2
-    india = markets.market("india")
     market = {
-        "name": india.name,
+        "name": the_market.name,
         "db_path": str(db_path),
-        "ref_dir": str(data_dir / "reference"),
-        "restricted_series": india.restricted_series,
+        "ref_dir": str(folder / "reference"),
+        "restricted_series": the_market.restricted_series,
     }
     settings = {
-        "costs": dict(india.settings["costs"]),
+        "costs": dict(the_market.settings["costs"]),
         "execution": dict(cfg["execution"]),
         "stale_exit_sessions": cfg["engine"]["stale_exit_sessions"],
     }
-    universe = dict(india.settings["universe"])
-    failures = Failures(data_dir / FAILURES_FILE)
+    universe = dict(the_market.settings["universe"])
+    failures = Failures(folder / FAILURES_FILE, the_market.clock.now)
     with closing(
-        store.open_store(data_dir / "accounts.db", layout=6, costs=settings["costs"])
+        store.open_store(
+            data_dir / "accounts.db", layout=store.LAYOUT_MARKETS, costs=settings["costs"]
+        )
     ) as conn:
         if args.account is not None:
-            refusal = _account_refusal(conn, args.account)
+            refusal = _account_refusal(conn, args.account, the_market.name)
             if refusal:
                 log(f"cannot start: {refusal}")
                 return 2
         return run(conn, market, settings, universe, failures, only=args.account)
 
 
-def _account_refusal(conn, account_id):
+def _account_refusal(conn, account_id, market_name):
     """Why --account cannot run this account, or None."""
     for row in store.accounts(conn):
         if row.account_id == account_id:
             if row.mode == "backtest":
                 return f"account {account_id} is a backtest account"
+            if row.market != market_name:
+                return f"account {account_id} is in market {row.market}, not {market_name}"
             if row.status != "active":
                 return f"account {account_id} is not active"
             return None
@@ -178,25 +191,35 @@ def run(conn, market, settings, universe, failures=None, only=None):
 
     An account that fails on a session saves nothing for it and is stopped for
     this pass; its later sessions are neither attempted nor marked. job_runs is
-    only read. First, the cost defaults are set to settings["costs"] (the
-    config's), and each strategy's current version is refreshed in the
+    only read (the market's rows). First, the market's cost defaults are set to
+    settings["costs"], and each strategy's current version is refreshed in the
     strategies table (a strategy with no row there is left alone). Each
-    account's day uses the account's own costs.
+    account's day uses the account's own costs. Only the accounts of
+    market["name"] are run; any other account is logged and left alone.
 
     With only (an account id), just that account is processed, and a strategy
     that already has proposals stored for a session does not propose again.
     """
     failures = failures or Failures(None)
-    store.save_cost_defaults(conn, settings["costs"])
+    name = market["name"]
+    store.save_cost_defaults(conn, settings["costs"], market=name)
     for sid, strategy in _STRATEGIES.items():
         store.refresh_strategy_version(
             conn, sid, registry.describe(strategy)["version"]
         )
     exit_settings = {sid: strategy.EXIT for sid, strategy in _STRATEGIES.items()}
-    loaded = sorted({row.run_date for row in store.job_runs(conn, status="SUCCESS")})
+    loaded = sorted(
+        {row.run_date for row in store.job_runs(conn, status="SUCCESS", market=name)}
+    )
     work = []  # (account row as a dict, its strategy ids, sessions to do)
     for row in store.accounts(conn, status="active"):
         if row.mode == "backtest":
+            continue
+        if row.market != name:
+            log(
+                f"account {row.account_id} is in market {row.market}, "
+                f"not {name}: left alone"
+            )
             continue
         if only is not None and row.account_id != only:
             continue
@@ -245,7 +268,10 @@ def run(conn, market, settings, universe, failures=None, only=None):
                 reuse=only is not None,
             )
             by_strategy = {
-                sid: [row._asdict() for row in store.proposals(conn, session, sid)]
+                sid: [
+                    row._asdict()
+                    for row in store.proposals(conn, session, sid, market=name)
+                ]
                 for sid in {sid for _, ids in live for sid in ids}
             }
         except Exception as exc:  # no proposals, so no account can run this session
@@ -293,11 +319,11 @@ def _propose(conn, session, strategy_ids, market, universe, reuse=False):
         "surveillance": reader.surveillance(market["db_path"], session),
     }
     for strategy_id in sorted(strategy_ids):
-        if reuse and store.proposals(conn, session, strategy_id):
+        if reuse and store.proposals(conn, session, strategy_id, market=market["name"]):
             continue
         found = _STRATEGIES[strategy_id].propose(session, market, universe)
         if found:
-            store.save_proposals(conn, strategy_id, session, found)
+            store.save_proposals(conn, strategy_id, session, found, market=market["name"])
 
 
 def _run_account_day(conn, account, session, proposals, exit_settings, settings, market):
