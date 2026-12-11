@@ -1,13 +1,13 @@
-"""Surveillance updater: stores NSE's surveillance lists (ASM and GSM) in market.db.
+"""Surveillance updater: stores a market's surveillance lists in its market.db.
 
-python -m scripts.surveillance_updater --data-dir <live folder> [--config <file>]
+python -m scripts.surveillance_updater --data-dir <live folder> [--market <name>]
+    [--config <file>]
 
-Three lists, from two NSE addresses (the calendar updater's fetcher):
-- https://www.nseindia.com/api/reportASM: longterm.data (ASM_LT) and
-  shortterm.data (ASM_ST); the stage is asmSurvIndicator.
-- https://www.nseindia.com/api/reportGSM: a list (GSM); the stage is gsmStage.
+The market (default india) gives its lists (for India ASM_LT, ASM_ST and GSM),
+the feeds that read them, its clock and its folder. A market with no lists is
+left alone (exit 0).
 
-snapshot_date is the India date of the fetch. A list already stored OK for
+snapshot_date is the market's date of the fetch. A list already stored OK for
 today is not fetched again. Each list is stored in its own transaction; a list
 that fails writes a FAILED log row and nothing else. An empty list that loads
 correctly is OK with 0 rows.
@@ -19,28 +19,14 @@ only.
 """
 
 import argparse
-import json
 import sqlite3
 import sys
 from contextlib import closing
 from pathlib import Path
 
 from core.config import loader
-from scripts.daily_ingestor import FetchError, Fetcher, NotFound, log, now
-
-ASM_URL = "https://www.nseindia.com/api/reportASM"
-GSM_URL = "https://www.nseindia.com/api/reportGSM"
-
-# Each list: (name, address, how to find its entries in the reply, stage field).
-LISTS = (
-    ("ASM_LT", ASM_URL, ("longterm", "data"), "asmSurvIndicator"),
-    ("ASM_ST", ASM_URL, ("shortterm", "data"), "asmSurvIndicator"),
-    ("GSM", GSM_URL, (), "gsmStage"),
-)
-
-
-class ListRefused(Exception):
-    """A reply is not usable for a list; nothing is written for it."""
+from core.markets import api as markets
+from scripts.daily_ingestor import log
 
 
 def create_tables(conn):
@@ -58,46 +44,6 @@ def create_tables(conn):
         "rows INTEGER NOT NULL, message TEXT, fetched_at TEXT NOT NULL, "
         "PRIMARY KEY (snapshot_date, list))"
     )
-
-
-def _text(value):
-    if value is None:
-        return None
-    text = str(value).strip()
-    return text or None
-
-
-def parse_list(data, path, stage_field):
-    """The entries of one list in a reply, as row tuples (symbol, isin, company,
-    stage, surv_code, surv_desc), one per symbol. Raises ListRefused."""
-    try:
-        reply = json.loads(data)
-    except ValueError:
-        raise ListRefused("the reply is not JSON") from None
-    entries = reply
-    for key in path:
-        if not isinstance(entries, dict) or key not in entries:
-            raise ListRefused(f"the reply has no {'.'.join(path)}")
-        entries = entries[key]
-    if not isinstance(entries, list):
-        raise ListRefused(f"{'.'.join(path) or 'the reply'} is not a list")
-    rows = {}
-    for entry in entries:
-        if not isinstance(entry, dict):
-            raise ListRefused("an entry is not an object")
-        symbol = _text(entry.get("symbol"))
-        if symbol is None:
-            raise ListRefused("an entry has no symbol")
-        symbol = symbol.upper()
-        rows[symbol] = (
-            symbol,
-            _text(entry.get("isin")),
-            _text(entry.get("companyName")),
-            _text(entry.get(stage_field)),
-            _text(entry.get("survCode")),
-            _text(entry.get("survDesc")),
-        )
-    return [rows[symbol] for symbol in sorted(rows)]
 
 
 def _stored_ok(conn, snapshot_date, name):
@@ -153,37 +99,33 @@ def _write_ok(conn, snapshot_date, name, rows, stamp):
         raise
 
 
-def update(fetcher, conn):
+def update(fetcher, conn, the_market):
     """Fetch and store every list not yet stored OK today. Returns True when
     every list is stored OK for today."""
-    snapshot_date = now().date().isoformat()
-    replies = {}  # address -> bytes, or the error text; each address once a run
+    feeds = the_market.feeds
+    reader = feeds.SurveillanceReader(fetcher)
+    clock = the_market.clock
+    snapshot_date = clock.today().isoformat()
+
+    def stamp_now():
+        return clock.now().replace(microsecond=0, tzinfo=None).isoformat(timespec="seconds")
+
     all_ok = True
-    for name, url, path, stage_field in LISTS:
+    for name in the_market.surveillance_lists:
         if _stored_ok(conn, snapshot_date, name):
             log(f"{name}: already stored for {snapshot_date}")
             continue
-        if url not in replies:
-            try:
-                replies[url] = fetcher.fetch(url, accept="application/json")
-            except NotFound as exc:
-                replies[url] = FetchError(f"{exc}: 404")
-            except FetchError as exc:
-                replies[url] = exc
-        stamp = now().isoformat(timespec="seconds")
         try:
-            reply = replies[url]
-            if isinstance(reply, Exception):
-                raise reply
-            rows = parse_list(reply, path, stage_field)
-        except (FetchError, ListRefused) as exc:
+            rows = reader.rows(name)
+        except (feeds.FetchError, feeds.ListRefused) as exc:
             all_ok = False
             log(f"{name}: FAILED: {exc}")
             try:
-                _write_failed(conn, snapshot_date, name, str(exc), stamp)
+                _write_failed(conn, snapshot_date, name, str(exc), stamp_now())
             except sqlite3.Error as db_exc:
                 log(f"{name}: the FAILED row cannot be written: {db_exc}")
             continue
+        stamp = stamp_now()
         try:
             _write_ok(conn, snapshot_date, name, rows, stamp)
         except sqlite3.Error as exc:
@@ -201,6 +143,7 @@ def update(fetcher, conn):
 def main(argv=None):
     parser = argparse.ArgumentParser(prog="python -m scripts.surveillance_updater")
     parser.add_argument("--data-dir", required=True)
+    parser.add_argument("--market", default="india")
     parser.add_argument("--config")
     try:
         args = parser.parse_args(argv)
@@ -212,7 +155,15 @@ def main(argv=None):
     except loader.ConfigError as exc:
         log(f"cannot start: {exc}")
         return 2
-    market_path = Path(args.data_dir) / "market.db"
+    try:
+        the_market = markets.market(args.market)
+    except ValueError as exc:
+        log(f"cannot start: {exc}")
+        return 2
+    if not the_market.surveillance_lists:
+        log(f"{the_market.name} has no surveillance lists")
+        return 0
+    market_path = Path(args.data_dir) / the_market.folder / "market.db"
     if not market_path.is_file():
         log(f"cannot start: there is no market database at {market_path}")
         return 2
@@ -227,8 +178,8 @@ def main(argv=None):
         except sqlite3.Error as exc:
             log(f"cannot start: the surveillance tables cannot be created: {exc}")
             return 2
-        fetcher = Fetcher(cfg["download_pause_seconds"], cfg["download_tries"])
-        return 0 if update(fetcher, conn) else 1
+        fetcher = the_market.feeds.Fetcher(cfg["download_pause_seconds"], cfg["download_tries"])
+        return 0 if update(fetcher, conn, the_market) else 1
 
 
 if __name__ == "__main__":

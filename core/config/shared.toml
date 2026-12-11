@@ -1,5 +1,5 @@
 # Shared numbers, edited by hand.
-# _pct is a percent number (0.10 means 0.10%), _inr is rupees. Costs and the stock universe are in each market's own folder.
+# _pct is a percent number (0.10 means 0.10%), _inr is rupees. Costs, the stock universe and the schedule are in each market's own folder.
 
 [execution]
 entry_slippage_pct = 0.10             # assumed slippage on entries
@@ -9,13 +9,9 @@ max_entry_gap_up_pct = 3.0            # largest gap up allowed for an entry
 [engine]
 stale_exit_sessions = 20              # sessions without a bar before a held stock is closed
 
-[scheduler]
-slots = ["19:30", "06:00"]            # India times (HH:MM) at which a pass runs, every day
-
 [ingestor]
 retry_wait_minutes = 30               # wait before a failed day is tried again
 max_retries = 3                       # retries of a failed day, after the first try
-today_from = "19:00"                  # India time from which today's session counts as due
 download_pause_seconds = 1.0          # pause between downloads
 download_tries = 4                    # attempts per download address
 

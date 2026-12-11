@@ -1,12 +1,12 @@
 """Validating a strategy on the years it was not tuned on.
 
-The in-sample window runs from the first session of the backtest data to the
+The in-sample window runs from the first session of the market's backtest data to the
 strategy's TUNED_THROUGH; the out-of-sample window from the session after it to
 the last sealed session. Both run as normal backtests, with this strategy only,
 on their own val accounts; the out-of-sample window also runs against random
 picks in memory. The gates judge the out-of-sample run; the in-sample figures
-are for reference. The result goes to the strategy's row in the live accounts
-file.
+are for reference. The result goes to the strategy's row for that market in the
+live accounts file (strategy_markets). Only Backtest_Data/<market folder> is opened.
 
 A run holds the validation lock of the live folder from start to end (one
 validation at a time; it never blocks a sync), writes its progress to
@@ -33,15 +33,17 @@ _DECIMALS = 4
 # Read when the market file has no seal: every session counts.
 _FAR_FUTURE = "9999-12-31"
 # The layout the live accounts file is opened with.
-_LIVE_LAYOUT = store.LAYOUT_ACTIVE
+_LIVE_LAYOUT = store.LAYOUT_MARKETS
 
 
 class CannotStart(Exception):
     """The validation cannot start: nothing was run or written."""
 
 
-def validate_strategy(strategy_id, backtest_dir, live_dir, runs=None, config_path=None):
-    """Validate a strategy and write the result to its row in the live file.
+def validate_strategy(strategy_id, backtest_dir, live_dir, runs=None, config_path=None,
+                      market_name="india"):
+    """Validate a strategy in a market and write the result to its row for that
+    market in the live file.
 
     runs is the number of random-baseline runs; by default the config's
     [validation] random_runs. The gates' pass marks come from the same section.
@@ -61,7 +63,11 @@ def validate_strategy(strategy_id, backtest_dir, live_dir, runs=None, config_pat
     except loader.ConfigError as error:
         raise CannotStart(f"the config cannot be read: {error}") from None
     marks = dict(config["validation"])  # the gates' pass marks
-    live_costs = dict(markets.market("india").settings["costs"])  # only used to upgrade the live accounts layout
+    try:
+        the_market = markets.market(market_name)
+    except ValueError as error:
+        raise CannotStart(str(error)) from None
+    live_costs = dict(the_market.settings["costs"])  # only used to upgrade the live accounts layout
     if runs is None:
         runs = marks["random_runs"]
     if runs < 1:
@@ -78,7 +84,7 @@ def validate_strategy(strategy_id, backtest_dir, live_dir, runs=None, config_pat
         try:
             result = _validate(
                 strategy_id, strategy, backtest_dir, live_dir, runs, marks,
-                live_costs, config_path, track,
+                live_costs, config_path, track, the_market,
             )
         except BaseException as error:
             track.failed(str(error) or type(error).__name__)
@@ -88,9 +94,10 @@ def validate_strategy(strategy_id, backtest_dir, live_dir, runs=None, config_pat
 
 
 def _validate(strategy_id, strategy, backtest_dir, live_dir, runs, marks, live_costs,
-              config_path, track):
+              config_path, track, the_market):
     """The run itself, while holding the lock."""
-    db_path = backtest_dir / "market.db"
+    market_dir = backtest_dir / the_market.folder
+    db_path = market_dir / "market.db"
     live_file = live_dir / "accounts.db"
     if not db_path.is_file():
         raise CannotStart(f"there is no backtest data: no market database at {db_path}")
@@ -99,11 +106,16 @@ def _validate(strategy_id, strategy, backtest_dir, live_dir, runs, marks, live_c
     with closing(
         store.open_store(live_file, layout=_LIVE_LAYOUT, costs=live_costs)
     ) as conn:
-        if store.strategy(conn, strategy_id) is None:
+        if store.strategy(conn, strategy_id, the_market.name) is None:
             raise CannotStart(f"the live accounts file has no row for {strategy_id!r}")
 
     version = registry.describe(strategy)["version"]
-    market = {"db_path": str(db_path), "ref_dir": str(backtest_dir / "reference")}
+    market = {
+        "name": the_market.name,
+        "db_path": str(db_path),
+        "ref_dir": str(market_dir / "reference"),
+        "restricted_series": the_market.restricted_series,
+    }
     last = reader.sealed_through(db_path) or _FAR_FUTURE
     every = reader.sessions(market["db_path"], last)
     if not every:
@@ -115,7 +127,7 @@ def _validate(strategy_id, strategy, backtest_dir, live_dir, runs, marks, live_c
     with closing(
         store.open_store(live_file, layout=_LIVE_LAYOUT, costs=live_costs)
     ) as conn:
-        store.set_backtest_testing(conn, strategy_id)
+        store.set_backtest_testing(conn, strategy_id, market=the_market.name)
 
     # The parts counted in the progress: each backtest, each random run, the gates.
     total = (1 if inside else 0) + ((1 + runs) if outside else 0) + 1
@@ -125,13 +137,17 @@ def _validate(strategy_id, strategy, backtest_dir, live_dir, runs, marks, live_c
         in_figures = None
         if inside:
             track.step("In-sample backtest", done)
-            run = _run_window(strategy_id, "in", inside, backtest_dir, market, config_path)
+            run = _run_window(
+                strategy_id, "in", inside, backtest_dir, market, config_path, the_market
+            )
             in_figures = {g["gate"]: g["figure"] for g in _window_gates(run, marks)}
             done += 1
         gate_list, beaten, made, reason = [], 0, 0, None
         if outside:
             track.step("Out-of-sample backtest", done)
-            run = _run_window(strategy_id, "out", outside, backtest_dir, market, config_path)
+            run = _run_window(
+                strategy_id, "out", outside, backtest_dir, market, config_path, the_market
+            )
             done += 1
 
             def each_run(k):
@@ -178,7 +194,9 @@ def _validate(strategy_id, strategy, backtest_dir, live_dir, runs, marks, live_c
     with closing(
         store.open_store(live_file, layout=_LIVE_LAYOUT, costs=live_costs)
     ) as conn:
-        store.save_validation(conn, strategy_id, version, verdict, figures)
+        store.save_validation(
+            conn, strategy_id, version, verdict, figures, market=the_market.name
+        )
     return {"strategy_id": strategy_id, "version": version, "verdict": verdict, "figures": figures}
 
 
@@ -187,11 +205,11 @@ def _config(config_path):
     return loader.load(config_path or Path(loader.__file__).with_name("shared.toml"))
 
 
-def _run_window(strategy_id, side, sessions, backtest_dir, market, config_path):
+def _run_window(strategy_id, side, sessions, backtest_dir, market, config_path, the_market):
     """Run one window as a normal backtest on its val account; its numbers."""
     name = f"val_{strategy_id}_{side}"
     # The validation's own run folder from an earlier validation is replaced.
-    old = backtest_dir / "runs" / name
+    old = backtest_dir / the_market.folder / "runs" / name
     if old.is_dir():
         shutil.rmtree(old)
     outcome = run_backtest(
@@ -203,8 +221,9 @@ def _run_window(strategy_id, side, sessions, backtest_dir, market, config_path):
         config_path,
         {},
         strategy=strategy_id,
+        market_name=the_market.name,
     )
-    with closing(store.open_store(backtest_dir / "accounts.db")) as conn:
+    with closing(store.open_store(backtest_dir / the_market.folder / "accounts.db")) as conn:
         capital = next(
             a.start_capital for a in store.accounts(conn) if a.account_id == name
         )
@@ -215,7 +234,7 @@ def _run_window(strategy_id, side, sessions, backtest_dir, market, config_path):
         "equities": equities,
         "net_pnls": [trade.net_pnl for trade in history["closed_trades"]],
         "return_pct": (equities[-1] / capital - 1) * 100,
-        "index_return_pct": _index_return_pct(market, sessions),
+        "index_return_pct": _index_return_pct(market, sessions, the_market),
         "failures": len(outcome.failures),
     }
 
@@ -231,14 +250,14 @@ def _window_gates(run, marks):
     ]
 
 
-def _index_return_pct(market, sessions):
-    """The benchmark index (Nifty 50) return from the first session's close to the last's.
+def _index_return_pct(market, sessions, the_market):
+    """The market's benchmark index return from the first session's close to the last's.
 
     None if the index has no bar on either of them.
     """
     bars = reader.bars(
         market["db_path"], market["ref_dir"],
-        markets.market("india").benchmark["symbol"], sessions[-1],
+        the_market.benchmark["symbol"], sessions[-1],
         start=sessions[0],
     )
     closes = {bar.trade_date: bar.close for bar in bars}
@@ -255,7 +274,9 @@ def _random_returns(strategy_id, sessions, backtest_dir, market, runs, config_pa
     each_run(k), when given, is called before run k starts."""
     cache = {}
     returns = []
-    reader.load_into_memory(market["db_path"], market["ref_dir"], sessions[-1])
+    reader.load_into_memory(
+        market["db_path"], market["ref_dir"], sessions[-1], market["restricted_series"]
+    )
     try:
         for seed in range(1, runs + 1):
             if each_run is not None:
@@ -272,6 +293,7 @@ def _random_returns(strategy_id, sessions, backtest_dir, market, runs, config_pa
                 picker=gates.picker(seed, cache),
                 in_memory=True,
                 market_loaded=True,
+                market_name=market["name"],
             )
             returns.append(result["return_pct"])
     finally:

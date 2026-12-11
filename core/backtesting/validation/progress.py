@@ -18,20 +18,17 @@ import json
 import os
 import tempfile
 import time
-from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from core.data.accounts import api as accounts_api
+from core.markets import api as markets
 
 LOCK_FILE = accounts_api.VALIDATION_LOCK_FILE
 PROGRESS_FILE = "validation_progress.json"
 FAILED = "Failed"
 
-_INDIA = timezone(timedelta(hours=5, minutes=30))
-
-
 def _now():
-    return datetime.now(_INDIA).replace(microsecond=0, tzinfo=None).isoformat()
+    return markets.market(markets.HOME).clock.now().replace(microsecond=0, tzinfo=None).isoformat()
 
 
 def try_lock(live_dir):

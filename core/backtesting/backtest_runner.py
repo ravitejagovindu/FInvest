@@ -56,7 +56,8 @@ def run_backtest(
     market_loaded=False,
     market_name="india",
 ):
-    """Run the sessions from start to end and write the results under runs/name.
+    """Run the sessions from start to end and write the results under
+    <data_dir>/<market folder>/runs/name.
 
     account_details holds start_capital, risk_per_trade_pct, max_positions,
     max_total_risk_pct and max_sector_pct, each None if not given. config_path
@@ -71,14 +72,15 @@ def run_backtest(
     and no check is run; the run returns only {start_capital, final_equity,
     return_pct}. market_loaded: the caller has loaded the market into memory
     through end, so the run neither loads nor releases it. market_name: the
-    market the run is in; its costs and universe are used.
+    market the run is in; its costs and universe are used, and only its
+    folder in data_dir (market.db, reference, accounts.db, runs) is opened.
     """
-    data_dir = Path(data_dir).resolve()
-    db_path = data_dir / "market.db"
     try:
         the_market = markets.market(market_name)
     except ValueError as error:
         raise Refused(str(error)) from None
+    data_dir = Path(data_dir).resolve() / the_market.folder
+    db_path = data_dir / "market.db"
     market = {
         "name": the_market.name,
         "db_path": str(db_path),

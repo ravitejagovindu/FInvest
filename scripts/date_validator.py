@@ -1,4 +1,4 @@
-"""Date validator: answers whether NSE is closed on a day, from the calendar tables.
+"""Date validator: answers whether a market's exchange is closed on a day, from the calendar tables.
 
 Reads only. The tables are kept by scripts.calendar_updater.
 """
@@ -23,6 +23,6 @@ def holiday(conn, day):
 
 def special_day(conn, day):
     """Not built. Will answer whether day is a special trading session (a weekend
-    or holiday on which NSE trades) from market_special_days, as holiday() does
+    or holiday on which the exchange trades) from market_special_days, as holiday() does
     for market_holidays.
     """

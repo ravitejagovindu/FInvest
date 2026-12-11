@@ -2,9 +2,11 @@
 
 python -m scripts.register_strategies --data-dir <live folder> [--config <file>]
 
-In one transaction on the live accounts file (layout 6): every strategy in the
-registry without a row gets one (both statuses Not started, no approved
-version, no validation, active); a row whose strategy is in the registry gets
+In one transaction on the live accounts file (layout 7): every strategy in the
+registry without a row gets one (active), and every strategy gets a
+strategy_markets row, with both statuses Not started, no approved version and
+no validation, for each market that has none (all markets, one pass); a row
+whose strategy is in the registry gets
 its name, description, frequency and current version refreshed, and is active;
 a row whose strategy is not in the registry becomes inactive, and every
 non-backtest account that follows it is paused with the reason
@@ -28,7 +30,7 @@ from core.data.accounts import store
 from core.strategies import registry
 
 # The layout the live accounts file is opened with.
-LAYOUT = store.LAYOUT_ACTIVE
+LAYOUT = store.LAYOUT_MARKETS
 
 
 def log(text):

@@ -15,18 +15,19 @@ from core.markets import api as markets
 # The layout the backtest uses. Layout 3 adds the strategies table; layout 4
 # adds the validation columns to it; layout 5 (the live accounts file) adds the
 # users, their sessions, each account's owner and costs, and the cost defaults;
-# layout 6 (live) adds a strategy's active flag and an account's status reason.
+# layout 6 (live) adds a strategy's active flag and an account's status reason;
+# layout 7 (live) puts a market on each account, proposal, cost default and
+# job run, and moves a strategy's statuses and validation to one row per market.
 LAYOUT_VERSION = 2
 LAYOUT_STRATEGIES = 3
 LAYOUT_VALIDATION = 4
 LAYOUT_USERS = 5
 LAYOUT_ACTIVE = 6
+LAYOUT_MARKETS = 7
 
 # The status reason of an account paused because its strategy left the registry.
 REASON_STRATEGY_INACTIVE = "strategy_inactive"
 
-# The home market's trading-cost keys (every account is in that market for now).
-COST_KEYS = markets.market(markets.HOME).cost_keys
 USER_ROLES = ("owner", "user")
 
 # Live accounts cannot be created until live is built.
@@ -235,8 +236,29 @@ _STRATEGY_ACTIVE_COLUMN = (
 )
 _ACCOUNT_REASON_COLUMN = ("status_reason", "TEXT")
 
+# Layout 7: a strategy's statuses and validation are kept per market.
+_STRATEGY_MARKETS_TABLE = """CREATE TABLE IF NOT EXISTS strategy_markets (
+    strategy_id TEXT NOT NULL,
+    market TEXT NOT NULL,
+    backtest_status TEXT NOT NULL DEFAULT 'Not started'
+        CHECK (backtest_status IN ('Not started', 'Testing', 'Approved')),
+    paper_status TEXT NOT NULL DEFAULT 'Not started'
+        CHECK (paper_status IN ('Not started', 'Testing', 'Approved')),
+    approved_version TEXT NOT NULL DEFAULT '',
+    validated_version TEXT,
+    validation_verdict TEXT CHECK (validation_verdict IN ('Passed', 'Not passed')),
+    validated_at TEXT,
+    validation_figures TEXT,
+    PRIMARY KEY (strategy_id, market)
+)"""
+_MARKET_COLUMNS = (
+    "backtest_status", "paper_status", "approved_version", "validated_version",
+    "validation_verdict", "validated_at", "validation_figures",
+)
+
 _LAYOUTS = (
-    LAYOUT_VERSION, LAYOUT_STRATEGIES, LAYOUT_VALIDATION, LAYOUT_USERS, LAYOUT_ACTIVE
+    LAYOUT_VERSION, LAYOUT_STRATEGIES, LAYOUT_VALIDATION, LAYOUT_USERS, LAYOUT_ACTIVE,
+    LAYOUT_MARKETS,
 )
 
 # The upgrades open_store makes, as (layout in the file, layout asked for).
@@ -273,8 +295,9 @@ def open_store(path, layout=LAYOUT_VERSION, costs=None):
 
     A file is put in write-ahead mode, so other connections can read while a
     day is being saved. The layout (2, 3 with the strategies table, 4 with its
-    validation columns, 5 with the users, or 6 with a strategy's active flag
-    and an account's status reason) is created if missing. The layout
+    validation columns, 5 with the users, 6 with a strategy's active flag
+    and an account's status reason, or 7 with a market on each account) is
+    created if missing. The layout
     number in the file must equal the one asked for, except that a file is
     upgraded in one transaction to a higher layout from 3 on (2 to 3, 2 to 4,
     3 to 4, and so on, through the layouts between). A file at 2 is not
@@ -286,6 +309,9 @@ def open_store(path, layout=LAYOUT_VERSION, costs=None):
     upgrade: it fills every existing account's costs and the cost defaults.
     Without it that open raises RuntimeError. Upgrading leaves user_id null.
     Upgrading to 6 makes every strategy active and leaves status_reason null.
+    Upgrading to 7 gives every existing account, proposal, job run and cost
+    default the home market, and every strategy one strategy_markets row for
+    it holding the statuses and validation the strategy had.
     """
     if layout not in _LAYOUTS:
         raise ValueError(f"unknown accounts layout {layout!r}")
@@ -379,10 +405,83 @@ def _create_layout(conn, layout, costs=None):
     if reaches(LAYOUT_ACTIVE):
         conn.execute("ALTER TABLE strategies ADD COLUMN %s %s" % _STRATEGY_ACTIVE_COLUMN)
         conn.execute("ALTER TABLE accounts ADD COLUMN %s %s" % _ACCOUNT_REASON_COLUMN)
+    if reaches(LAYOUT_MARKETS):
+        _upgrade_to_markets(conn)
     if found is None:
         conn.execute("INSERT INTO schema_version (version) VALUES (?)", (layout,))
     elif found != layout:
         conn.execute("UPDATE schema_version SET version = ?", (layout,))
+
+
+def _upgrade_to_markets(conn):
+    """Layout 7, inside the open transaction. Every existing row is the home market's."""
+    home = markets.HOME
+    conn.execute(f"ALTER TABLE accounts ADD COLUMN market TEXT NOT NULL DEFAULT '{home}'")
+    conn.execute(f"ALTER TABLE job_runs ADD COLUMN market TEXT NOT NULL DEFAULT '{home}'")
+    conn.execute("ALTER TABLE proposals RENAME TO proposals_old")
+    conn.execute("DROP INDEX IF EXISTS proposals_by_date")
+    conn.execute(
+        """CREATE TABLE proposals (
+            market TEXT NOT NULL,
+            strategy_id TEXT NOT NULL,
+            signal_date TEXT NOT NULL,
+            symbol TEXT NOT NULL,
+            rank INTEGER NOT NULL,
+            reference_price REAL NOT NULL,
+            stop REAL NOT NULL,
+            details TEXT,
+            PRIMARY KEY (market, strategy_id, signal_date, symbol)
+        )"""
+    )
+    conn.execute(
+        "INSERT INTO proposals (market, strategy_id, signal_date, symbol, rank, "
+        "reference_price, stop, details) SELECT ?, strategy_id, signal_date, symbol, "
+        "rank, reference_price, stop, details FROM proposals_old",
+        (home,),
+    )
+    conn.execute("DROP TABLE proposals_old")
+    conn.execute(
+        "CREATE INDEX proposals_by_date ON proposals (market, signal_date)"
+    )
+    conn.execute("ALTER TABLE cost_defaults RENAME TO cost_defaults_old")
+    conn.execute(
+        """CREATE TABLE cost_defaults (
+            market TEXT NOT NULL PRIMARY KEY,
+            costs TEXT NOT NULL,
+            updated TEXT NOT NULL
+        )"""
+    )
+    conn.execute(
+        "INSERT INTO cost_defaults (market, costs, updated) "
+        "SELECT ?, costs, updated FROM cost_defaults_old",
+        (home,),
+    )
+    conn.execute("DROP TABLE cost_defaults_old")
+    conn.execute(_STRATEGY_MARKETS_TABLE)
+    columns = ", ".join(_MARKET_COLUMNS)
+    conn.execute(
+        f"INSERT INTO strategy_markets (strategy_id, market, {columns}) "
+        f"SELECT strategy_id, ?, {columns} FROM strategies",
+        (home,),
+    )
+    conn.execute("ALTER TABLE strategies RENAME TO strategies_old")
+    conn.execute(
+        """CREATE TABLE strategies (
+            strategy_id TEXT NOT NULL PRIMARY KEY,
+            name TEXT NOT NULL,
+            description TEXT NOT NULL,
+            frequency TEXT NOT NULL,
+            current_version TEXT NOT NULL,
+            updated TEXT NOT NULL,
+            active INTEGER NOT NULL DEFAULT 1 CHECK (active IN (0, 1))
+        )"""
+    )
+    conn.execute(
+        "INSERT INTO strategies (strategy_id, name, description, frequency, "
+        "current_version, updated, active) SELECT strategy_id, name, description, "
+        "frequency, current_version, updated, active FROM strategies_old"
+    )
+    conn.execute("DROP TABLE strategies_old")
 
 
 def _in_transaction(conn, work):
@@ -431,13 +530,27 @@ def pending_tickets(conn, account_id):
     ).fetchall()
 
 
-def proposals(conn, signal_date, strategy_id=None):
-    """The proposals for a signal date, for one strategy or all."""
+def _scoped(conn, table, market):
+    """True when the table has a market column (layout 7), in which case the
+    market is required; a table without one takes no market (ValueError)."""
+    scoped = "market" in _columns(conn, table)
+    if scoped and market is None:
+        raise ValueError(f"{table} needs a market")
+    if not scoped and market is not None:
+        raise ValueError(f"{table} has no market column (accounts layout below 7)")
+    return scoped
+
+
+def proposals(conn, signal_date, strategy_id=None, market=None):
+    """The proposals for a signal date, for one strategy or all. In a layout 7
+    file only those of the given market (required there)."""
+    scoped = _scoped(conn, "proposals", market)
     return conn.execute(
         "SELECT * FROM proposals WHERE signal_date = ?1 "
         "AND (?2 IS NULL OR strategy_id = ?2) "
-        "ORDER BY strategy_id, rank, symbol",
-        (str(signal_date), strategy_id),
+        + ("AND market = ?3 " if scoped else "")
+        + "ORDER BY strategy_id, rank, symbol",
+        (str(signal_date), strategy_id, *((market,) if scoped else ())),
     ).fetchall()
 
 
@@ -470,22 +583,29 @@ def history(conn, account_id):
     }
 
 
-def job_runs(conn, status=None, run_date=None):
+def job_runs(conn, status=None, run_date=None, market=None):
     """The evening scripts' rows, newest first, each with its row_id.
 
-    Only rows with the given status and run_date, when those are given.
+    Only rows with the given status, run_date and market, when those are given.
     """
+    scoped = "market" in _columns(conn, "job_runs")
+    if market is not None and not scoped:
+        raise ValueError("job_runs has no market column (accounts layout below 7)")
     return conn.execute(
         "SELECT rowid AS row_id, * FROM job_runs "
         "WHERE (?1 IS NULL OR status = ?1) AND (?2 IS NULL OR run_date = ?2) "
+        "AND (?3 IS NULL OR market = ?3) "
         "ORDER BY rowid DESC",
-        (status, None if run_date is None else str(run_date)),
+        (status, None if run_date is None else str(run_date), market),
     ).fetchall()
 
 
 def save_job_run(conn, row):
-    """Add a job_runs row (a dict keyed by column name) and return its row id."""
+    """Add a job_runs row (a dict keyed by column name) and return its row id.
+    In a layout 7 file the row needs its market."""
     row = dict(row)
+    if "market" in _columns(conn, "job_runs") and "market" not in row:
+        raise ValueError("a job_runs row needs its market")
     ids = []
 
     def work(conn):
@@ -534,20 +654,26 @@ def create_account(
     status="active",
     user_id=None,
     costs=None,
+    market=None,
 ):
     """Add an account. An existing account_id raises sqlite3.IntegrityError.
 
     A live account raises ValueError while LIVE_ENABLED is False. user_id (its
-    owner) and costs (the eight COST_KEYS) are layout 5 columns; each is written
-    only when given.
+    owner), costs (the market's cost keys) and market are layout 5 and 7
+    columns; each is written only when given, and a market needs a layout 7
+    file and a market the door knows (ValueError). costs are checked against the
+    cost keys of the account's market (the home market when none is given).
     """
     if mode == "live" and not LIVE_ENABLED:
         raise ValueError("live accounts are not enabled")
     extra = {}
     if user_id is not None:
         extra["user_id"] = user_id
+    if market is not None:
+        markets.market(market)  # an unknown market raises ValueError
+        extra["market"] = market
     if costs is not None:
-        extra["costs"] = costs_json(costs)
+        extra["costs"] = costs_json(costs, markets.HOME if market is None else market)
     row = {
         "account_id": account_id,
         "name": name,
@@ -616,16 +742,63 @@ def delete_account(conn, account_id):
     _in_transaction(conn, work)
 
 
-def strategies(conn):
-    """Every strategy row (layout 3 or 4), by strategy_id."""
-    return conn.execute("SELECT * FROM strategies ORDER BY strategy_id").fetchall()
+# A strategy as one market sees it: the strategy and its row for that market (a
+# strategy with no row there reads as Not started), in the columns the strategy
+# row had before layout 7.
+_STRATEGY_SELECT = (
+    "SELECT s.strategy_id, s.name, s.description, s.frequency, "
+    "COALESCE(m.backtest_status, 'Not started') AS backtest_status, "
+    "COALESCE(m.paper_status, 'Not started') AS paper_status, "
+    "COALESCE(m.approved_version, '') AS approved_version, "
+    "s.current_version, s.updated, m.validated_version, m.validation_verdict, "
+    "m.validated_at, m.validation_figures, s.active "
+    "FROM strategies s LEFT JOIN strategy_markets m "
+    "ON m.strategy_id = s.strategy_id AND m.market = ? "
+)
 
 
-def strategy(conn, strategy_id):
-    """One strategy row, or None."""
+def strategies(conn, market=markets.HOME):
+    """Every strategy row as the market sees it (layout 7), by strategy_id."""
     return conn.execute(
-        "SELECT * FROM strategies WHERE strategy_id = ?", (strategy_id,)
+        _STRATEGY_SELECT + "ORDER BY s.strategy_id", (market,)
+    ).fetchall()
+
+
+def strategy(conn, strategy_id, market=markets.HOME):
+    """One strategy row as the market sees it, or None."""
+    return conn.execute(
+        _STRATEGY_SELECT + "WHERE s.strategy_id = ?", (market, strategy_id)
     ).fetchone()
+
+
+def _ensure_market_rows(conn, strategy_id):
+    """Give the strategy a Not started row for every market that has none."""
+    for name in markets.names():
+        conn.execute(
+            "INSERT OR IGNORE INTO strategy_markets (strategy_id, market) VALUES (?, ?)",
+            (strategy_id, name),
+        )
+
+
+def _market_row(conn, strategy_id, market):
+    """Make sure the strategy has its row for the market. An unknown market or
+    strategy raises ValueError."""
+    markets.market(market)
+    found = conn.execute(
+        "SELECT 1 FROM strategies WHERE strategy_id = ?", (strategy_id,)
+    ).fetchone()
+    if found is None:
+        raise ValueError(f"no such strategy {strategy_id!r}")
+    conn.execute(
+        "INSERT OR IGNORE INTO strategy_markets (strategy_id, market) VALUES (?, ?)",
+        (strategy_id, market),
+    )
+
+
+def _touch(conn, strategy_id):
+    conn.execute(
+        "UPDATE strategies SET updated = ? WHERE strategy_id = ?", (_stamp(), strategy_id)
+    )
 
 
 def _stamp():
@@ -637,9 +810,9 @@ def save_strategy(conn, row):
 
     row is a dict with strategy_id, name, description, frequency and
     current_version. A new row starts with both statuses Not started and no
-    approved_version. An update changes only those four fields and leaves the
-    statuses and approved_version alone; a row that would not change is not
-    touched, so updated keeps its time.
+    approved_version, in every market. An update changes only those four
+    fields and leaves the statuses and approved_version alone; a row that would
+    not change is not touched, so updated keeps its time.
     """
     fields = ("name", "description", "frequency", "current_version")
     missing = [name for name in ("strategy_id", *fields) if name not in row]
@@ -663,16 +836,17 @@ def save_strategy(conn, row):
                 "WHERE strategy_id = :strategy_id",
                 {**values, "updated": _stamp()},
             )
+        _ensure_market_rows(conn, values["strategy_id"])
 
     _in_transaction(conn, work)
 
 
-def set_strategy_status(conn, strategy_id, backtest=None, paper=None):
-    """Set the backtest and/or paper status of a strategy.
+def set_strategy_status(conn, strategy_id, backtest=None, paper=None, *, market):
+    """Set the backtest and/or paper status of a strategy in a market.
 
-    Also sets approved_version to the row's current_version. An unknown
-    strategy, a status other than Not started, Testing or Approved, or no
-    status at all raises ValueError.
+    Also sets that market's approved_version to the strategy's current_version.
+    An unknown strategy or market, a status other than Not started, Testing or
+    Approved, or no status at all raises ValueError.
     """
     given = {
         column: value
@@ -688,16 +862,15 @@ def set_strategy_status(conn, strategy_id, backtest=None, paper=None):
             )
 
     def work(conn):
-        stored = strategy(conn, strategy_id)
-        if stored is None:
-            raise ValueError(f"no such strategy {strategy_id!r}")
+        _market_row(conn, strategy_id, market)
         settings = ", ".join(f"{column} = :{column}" for column in given)
         conn.execute(
-            f"UPDATE strategies SET {settings}, "
-            "approved_version = current_version, updated = :updated "
-            "WHERE strategy_id = :strategy_id",
-            {**given, "updated": _stamp(), "strategy_id": strategy_id},
+            f"UPDATE strategy_markets SET {settings}, approved_version = "
+            "(SELECT current_version FROM strategies WHERE strategy_id = :strategy_id) "
+            "WHERE strategy_id = :strategy_id AND market = :market",
+            {**given, "strategy_id": strategy_id, "market": market},
         )
+        _touch(conn, strategy_id)
 
     _in_transaction(conn, work)
 
@@ -722,30 +895,31 @@ def approval_refusal(row):
     return None
 
 
-def set_backtest_testing(conn, strategy_id):
-    """Set a strategy's backtest status to Testing, as a validation run does at
-    its start. It approves nothing: approved_version and the paper status stay.
-    An unknown strategy raises ValueError."""
+def set_backtest_testing(conn, strategy_id, *, market):
+    """Set a strategy's backtest status in a market to Testing, as a validation
+    run does at its start. It approves nothing: approved_version and the paper
+    status stay. An unknown strategy or market raises ValueError."""
 
     def work(conn):
-        cursor = conn.execute(
-            "UPDATE strategies SET backtest_status = 'Testing', updated = ? "
-            "WHERE strategy_id = ?",
-            (_stamp(), strategy_id),
+        _market_row(conn, strategy_id, market)
+        conn.execute(
+            "UPDATE strategy_markets SET backtest_status = 'Testing' "
+            "WHERE strategy_id = ? AND market = ?",
+            (strategy_id, market),
         )
-        if cursor.rowcount != 1:
-            raise ValueError(f"no such strategy {strategy_id!r}")
+        _touch(conn, strategy_id)
 
     _in_transaction(conn, work)
 
 
 def register_strategies(conn, described):
-    """Make the strategies table match the registry (layout 6), in one transaction.
+    """Make the strategies table match the registry (layout 7), in one transaction.
 
     described is the registry's describe() of every strategy (strategy_id,
     name, description, frequency, version). A strategy without a row gets one
-    (both statuses Not started, no approved version, no validation, active). A
-    row whose strategy is in the registry gets its name, description,
+    (active) and a Not started row for every market in strategy_markets; a
+    strategy that has a row but lacks one for a market gets that market's row.
+    A row whose strategy is in the registry gets its name, description,
     frequency and current version refreshed, and is active. A row whose
     strategy is not in the registry becomes inactive, and every non-backtest
     account that follows it is paused with the reason strategy_inactive (an
@@ -780,8 +954,10 @@ def register_strategies(conn, described):
                     _columns(conn, "strategies"),
                     {**values, "updated": now, "active": 1},
                 )
+                _ensure_market_rows(conn, strategy_id)
                 report["added"].append(strategy_id)
                 continue
+            _ensure_market_rows(conn, strategy_id)
             changed = row.active != 1 or any(
                 getattr(row, name) != values[name] for name in fields
             )
@@ -836,14 +1012,14 @@ def refresh_strategy_version(conn, strategy_id, version):
     _in_transaction(conn, work)
 
 
-def save_validation(conn, strategy_id, version, verdict, figures, at=None):
-    """Record a strategy's latest validation (layout 4).
+def save_validation(conn, strategy_id, version, verdict, figures, at=None, *, market):
+    """Record a strategy's latest validation in a market (layout 7).
 
     Writes validated_version, validation_verdict (Passed or Not passed),
     validated_at and validation_figures (figures as JSON text). validated_at is
     at when given (a validation recorded by hand), otherwise now (India time, to
     the second). Never changes a status or approved_version. An unknown strategy
-    or another verdict raises ValueError.
+    or market, or another verdict, raises ValueError.
     """
     if verdict not in VALIDATION_VERDICTS:
         raise ValueError(f"verdict {verdict!r} is not one of {list(VALIDATION_VERDICTS)}")
@@ -853,20 +1029,19 @@ def save_validation(conn, strategy_id, version, verdict, figures, at=None):
         "version": version,
         "verdict": verdict,
         "at": now if at is None else at,
-        "updated": now,
         "figures": json.dumps(figures),
     }
 
     def work(conn):
-        if strategy(conn, strategy_id) is None:
-            raise ValueError(f"no such strategy {strategy_id!r}")
+        _market_row(conn, strategy_id, market)
         conn.execute(
-            "UPDATE strategies SET validated_version = :version, "
+            "UPDATE strategy_markets SET validated_version = :version, "
             "validation_verdict = :verdict, validated_at = :at, "
-            "validation_figures = :figures, updated = :updated "
-            "WHERE strategy_id = :strategy_id",
-            values,
+            "validation_figures = :figures "
+            "WHERE strategy_id = :strategy_id AND market = :market",
+            {**values, "market": market},
         )
+        _touch(conn, strategy_id)
 
     _in_transaction(conn, work)
 
@@ -1016,25 +1191,30 @@ def set_credentials(conn, user_id, password_hash=None, recovery_hash=None,
     _in_transaction(conn, work)
 
 
-def cost_defaults(conn):
-    """The cost defaults as a dict of the eight COST_KEYS, or None."""
-    row = conn.execute("SELECT costs FROM cost_defaults").fetchone()
+def cost_defaults(conn, market=markets.HOME):
+    """The market's cost defaults as a dict of its cost keys, or None."""
+    row = conn.execute(
+        "SELECT costs FROM cost_defaults WHERE market = ?", (market,)
+    ).fetchone()
     return None if row is None else json.loads(row.costs)
 
 
-def save_cost_defaults(conn, costs):
-    """Set the cost defaults (the eight COST_KEYS). Unchanged values leave the
+def save_cost_defaults(conn, costs, *, market):
+    """Set the market's cost defaults (its cost keys). Unchanged values leave the
     row, and its updated time, alone. Returns True when it changed."""
-    text = costs_json(costs)
+    text = costs_json(costs, market)
     changed = []
 
     def work(conn):
-        rows = conn.execute("SELECT costs FROM cost_defaults").fetchall()
+        rows = conn.execute(
+            "SELECT costs FROM cost_defaults WHERE market = ?", (market,)
+        ).fetchall()
         if len(rows) == 1 and rows[0].costs == text:
             return
-        conn.execute("DELETE FROM cost_defaults")
+        conn.execute("DELETE FROM cost_defaults WHERE market = ?", (market,))
         conn.execute(
-            "INSERT INTO cost_defaults (costs, updated) VALUES (?, ?)", (text, _stamp())
+            "INSERT INTO cost_defaults (market, costs, updated) VALUES (?, ?, ?)",
+            (market, text, _stamp()),
         )
         changed.append(True)
 
@@ -1049,19 +1229,22 @@ def account_costs(account):
     return None if text is None else json.loads(text)
 
 
-def save_proposals(conn, strategy_id, signal_date, proposals):
+def save_proposals(conn, strategy_id, signal_date, proposals, market=None):
     """Store a strategy's ideas for a signal date, once.
 
     Each proposal is a dict with symbol, rank, reference_price, stop and
     optionally details. If the strategy already has proposals stored for that
-    date, nothing changes.
+    date (in that market, in a layout 7 file, where market is required), nothing
+    changes.
     """
     key = {"strategy_id": strategy_id, "signal_date": str(signal_date)}
 
     def work(conn):
+        if _scoped(conn, "proposals", market):
+            key["market"] = market
         stored = conn.execute(
-            "SELECT symbol FROM proposals "
-            "WHERE strategy_id = :strategy_id AND signal_date = :signal_date",
+            "SELECT symbol FROM proposals WHERE "
+            + " AND ".join(f"{name} = :{name}" for name in key),
             key,
         ).fetchone()
         if stored is None:

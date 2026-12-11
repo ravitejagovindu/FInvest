@@ -14,7 +14,10 @@ def main(arguments=None):
     parser.add_argument("--name", required=True, help="run name, and its folder under runs")
     parser.add_argument("--start", required=True, help="first date of the window (ISO)")
     parser.add_argument("--end", required=True, help="last date of the window (ISO)")
-    parser.add_argument("--data-dir", required=True, help="the data folder")
+    parser.add_argument(
+        "--data-dir", required=True,
+        help="the backtest data folder (the market's own folder is opened inside it)",
+    )
     parser.add_argument("--account", default="backtest", help="account id")
     parser.add_argument("--config", help="path to the shared config")
     parser.add_argument("--market", default="india", help="the market the run is in")

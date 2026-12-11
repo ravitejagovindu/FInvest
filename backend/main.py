@@ -286,7 +286,10 @@ def _start_pass(account_id=None):
     """Start scripts.run_pass detached, its output appended to logs/pass.log.
     With account_id, the pass catches up that account only."""
     data_dir = Path(DATA_DIR).resolve()
-    command = [sys.executable, "-m", "scripts.run_pass", "--data-dir", str(data_dir)]
+    command = [
+        sys.executable, "-m", "scripts.run_pass", "--data-dir", str(data_dir),
+        "--market", "india",
+    ]
     if account_id is not None:
         command += ["--account", account_id]
     _start_detached(command, PASS_LOG)

@@ -1,12 +1,13 @@
-"""The pass lock: an operating-system file lock on pass.lock in the data folder.
+"""The pass lock: an operating-system file lock on pass.lock in a market's data folder.
 
-A pass (the calendar updater, the ingestor, the runner) holds it for as long as
-it runs. The lock is exclusive and never waited for. The operating system
+A pass of a market (the calendar updater, the ingestor, the runner) holds that
+market's lock for as long as it runs; each market has its own, in its own folder
+(Live_Data/<market>). The lock is exclusive and never waited for. The operating system
 releases it when the holding process ends, also on a crash. The file itself
 stays; only the lock on it matters.
 
 The validation lock is the same kind of lock on validation.lock in the live
-data folder, held for a whole validation run. The two never block each other.
+data folder (Live_Data itself, not a market's folder), held for a whole validation run. The two never block each other.
 
 The scheduler lock is the same kind of lock on scheduler.lock in the live data
 folder, held for as long as the scheduler runs. It is separate from the pass

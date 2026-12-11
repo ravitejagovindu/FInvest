@@ -5,13 +5,12 @@ from contextlib import closing, contextmanager
 from datetime import date, timedelta
 from pathlib import Path
 
-from core.config import loader
 from core.data.accounts import store
 from core.data.market import reader as market
 from core.markets import api as markets
 
 # The layout the door opens the live accounts file with.
-LAYOUT = 6
+LAYOUT = store.LAYOUT_MARKETS
 
 
 class ServiceError(Exception):
@@ -36,17 +35,21 @@ class Invalid(ServiceError):
 
 
 def config_costs():
-    """India's [costs] values, from its market, read only (used only when the
-    accounts file is upgraded through layout 5)."""
-    return dict(markets.market("india").settings["costs"])
+    """The home market's [costs] values, read only (used only when the accounts
+    file is upgraded through layout 5)."""
+    return dict(markets.market(markets.HOME).settings["costs"])
 
 
-def config_today_from(path=None):
-    """The config's [ingestor] today_from: the India time (HH:MM) from which
-    today's session counts as due. path defaults to core/config/shared.toml."""
-    if path is None:
-        path = Path(loader.__file__).with_name("shared.toml")
-    return loader.load(path)["ingestor"]["today_from"]
+def market_today_from(name=markets.HOME):
+    """The market's [schedule] today_from: its time (HH:MM) from which today's
+    session counts as due."""
+    return markets.market(name).settings["schedule"]["today_from"]
+
+
+def market_dir(data_dir, name=markets.HOME):
+    """The market's folder in the live data folder: market.db, reference, the
+    pass lock and the last-failure record are in it."""
+    return Path(data_dir) / markets.market(name).folder
 
 
 @contextmanager
@@ -359,7 +362,7 @@ def get_strategy(data_dir, user, strategy_id):
 
 
 def _market_path(data_dir):
-    return Path(data_dir) / "market.db"
+    return market_dir(data_dir) / "market.db"
 
 
 def benchmark(data_dir, start, end):
@@ -377,7 +380,7 @@ def benchmark(data_dir, start, end):
     if start > end:
         return []
     symbol = markets.market("india").benchmark["symbol"]
-    bars = market.bars(path, Path(data_dir) / "reference", symbol, end, start=start)
+    bars = market.bars(path, market_dir(data_dir) / "reference", symbol, end, start=start)
     return [{"date": bar.trade_date, "close": bar.close} for bar in bars]
 
 
@@ -399,16 +402,17 @@ def _expected_through(data_dir):
     if not path.is_file():
         return None
     return expected_through(
-        market.holidays(path), markets.market(markets.HOME).clock.now(), config_today_from()
+        market.holidays(path), markets.market(markets.HOME).clock.now(), market_today_from()
     )
 
 
 def data_status(data_dir):
     """The latest SUCCESS day of the evening scripts, their newest row, and the
-    latest day whose prices are expected (null without a market file)."""
+    latest day whose prices are expected (null without a market file). The
+    home market's (India's) rows."""
     with connect(data_dir) as conn:
-        success = store.job_runs(conn, status="SUCCESS")
-        newest = store.job_runs(conn)
+        success = store.job_runs(conn, status="SUCCESS", market=markets.HOME)
+        newest = store.job_runs(conn, market=markets.HOME)
         return {
             "last_success": None
             if not success
@@ -426,9 +430,9 @@ def data_status(data_dir):
 
 def cost_defaults(data_dir):
     """The cost defaults: the eight trading-cost values a new account starts
-    with (refreshed from the config by each pass)."""
+    with (the home market's, refreshed from its market file by each pass)."""
     with connect(data_dir) as conn:
-        found = store.cost_defaults(conn)
+        found = store.cost_defaults(conn, markets.HOME)
         if found is None:
             raise NotFound("no_cost_defaults", "there are no cost defaults")
         return found

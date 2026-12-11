@@ -1,8 +1,9 @@
 """The door's strategy actions, all owner only: whether a validation may start,
 a validation's progress, and setting a strategy's statuses.
 
-The validation lock (validation.lock) and the progress file
-(validation_progress.json) are in the live data folder; the validation run is
+The statuses are those of the home market (India) for now. The validation lock
+(validation.lock) and the progress file (validation_progress.json) are in the
+live data folder itself, not a market's folder; the validation run is
 their only writer, and the door only reads them.
 """
 
@@ -11,6 +12,7 @@ from pathlib import Path
 
 from core.data.accounts import api as accounts_api
 from core.data.accounts import store
+from core.markets import api as markets
 
 from .reads import (
     Invalid, NotFound, Refused, approved_for_current, connect, get_strategy, owner_only,
@@ -107,5 +109,7 @@ def set_status(data_dir, user, strategy_id, backtest=None, paper=None):
             refusal = store.approval_refusal(row)
             if refusal is not None:
                 raise Refused("not_validated", refusal)
-        store.set_strategy_status(conn, strategy_id, backtest=backtest, paper=paper)
+        store.set_strategy_status(
+            conn, strategy_id, backtest=backtest, paper=paper, market=markets.HOME
+        )
     return get_strategy(data_dir, user, strategy_id)
