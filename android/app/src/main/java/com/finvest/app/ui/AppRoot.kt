@@ -10,6 +10,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -23,9 +24,13 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavHostController
+import androidx.navigation.NavType
+import androidx.navigation.navArgument
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
+import com.finvest.app.ui.components.LocalCurrency
+import com.finvest.app.ui.components.LocalMarket
 import com.finvest.app.ui.screens.AccountPage
 import com.finvest.app.ui.screens.AccountsPage
 import com.finvest.app.ui.screens.ChangePasswordPage
@@ -48,7 +53,7 @@ object Routes {
     const val POSITION = "position/{id}"
     const val PROFILE = "profile"
     const val ACCOUNT = "account/{id}"
-    const val STRATEGY = "strategy/{id}"
+    const val STRATEGY = "strategy/{id}?market={market}"
     const val NEW = "new"
     const val SERVER = "server"
     const val SYNC = "sync"
@@ -59,7 +64,8 @@ object Routes {
 
     fun position(id: String) = "position/${android.net.Uri.encode(id)}"
     fun account(id: String) = "account/${android.net.Uri.encode(id)}"
-    fun strategy(id: String) = "strategy/${android.net.Uri.encode(id)}"
+    fun strategy(id: String, market: String? = null) =
+        "strategy/${android.net.Uri.encode(id)}" + if (market == null) "" else "?market=${android.net.Uri.encode(market)}"
 }
 
 @Composable
@@ -93,8 +99,17 @@ fun AppRoot(vm: AppViewModel = viewModel()) {
     }
 }
 
+/** The screens read the current account's market (its currency, benchmark and restriction label) from here. */
 @Composable
 private fun AppNav(vm: AppViewModel) {
+    val data by vm.data.collectAsStateWithLifecycle()
+    CompositionLocalProvider(LocalMarket provides data.market, LocalCurrency provides data.currency) {
+        AppNavHost(vm)
+    }
+}
+
+@Composable
+private fun AppNavHost(vm: AppViewModel) {
     val nav = rememberNavController()
     var tab by rememberSaveable { mutableIntStateOf(0) }
     var posView by rememberSaveable { mutableIntStateOf(0) }
@@ -138,8 +153,11 @@ private fun AppNav(vm: AppViewModel) {
                     onDeleted = { nav.popBackStack() },
                 )
             }
-            composable(Routes.STRATEGY) { entry ->
-                StrategyPage(vm, entry.arguments?.getString("id").orEmpty(), onBack = { nav.popBackStack() }, onAccount = { nav.navigate(Routes.account(it)) })
+            composable(
+                Routes.STRATEGY,
+                arguments = listOf(navArgument("market") { type = NavType.StringType; nullable = true; defaultValue = null }),
+            ) { entry ->
+                StrategyPage(vm, entry.arguments?.getString("id").orEmpty(), entry.arguments?.getString("market"), onBack = { nav.popBackStack() }, onAccount = { nav.navigate(Routes.account(it)) })
             }
             composable(Routes.NEW) {
                 NewAccountScreen(

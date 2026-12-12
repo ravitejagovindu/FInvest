@@ -1,5 +1,6 @@
 package com.finvest.app.util
 
+import com.finvest.app.net.Currency
 import java.math.BigDecimal
 import java.math.RoundingMode
 import java.time.LocalDate
@@ -9,15 +10,21 @@ import java.time.format.DateTimeParseException
 import java.util.Locale
 import kotlin.math.abs
 
-/** Display formatting, README section 3: lakh grouping, real minus sign, signs always. Plain JVM code. */
+/**
+ * Display formatting, README section 3: real minus sign, signs always; money in a market's currency (its
+ * symbol and grouping, lakh grouping for India). Plain JVM code.
+ */
 object Format {
     const val MINUS = "−"
-    const val RUPEE = "₹"
     const val DASH = "—"
 
     /** 1234567 -> "12,34,567" (Indian grouping) for a non-negative whole-number string. */
-    fun group(digits: String): String {
+    fun group(digits: String): String = group(digits, true)
+
+    /** The digits of a non-negative whole number grouped the Indian way (12,34,567) or the western way (1,234,567). */
+    fun group(digits: String, indian: Boolean): String {
         if (digits.length <= 3) return digits
+        if (!indian) return digits.reversed().chunked(3).joinToString(",").reversed()
         val last3 = digits.takeLast(3)
         var rest = digits.dropLast(3)
         val parts = ArrayDeque<String>()
@@ -34,31 +41,35 @@ object Format {
 
     private fun isZero(value: Double, places: Int) = rounded(value, places).signum() == 0
 
-    /** Whole rupees: "₹2,09,951"; a negative amount gets the real minus sign. */
-    fun inr(value: Double): String {
+    /** Whole amounts of money: "₹2,09,951" (India); a negative amount gets the real minus sign. */
+    fun money(value: Double, currency: Currency): String {
         val sign = if (value < 0 && !isZero(value, 0)) MINUS else ""
-        return sign + RUPEE + group(rounded(value, 0).toPlainString())
+        return sign + currency.symbol + group(rounded(value, 0).toPlainString(), currency.indian)
     }
 
-    /** Whole rupees, signed: "+₹2,060" or "−₹1,120". */
-    fun signedInr(value: Double): String {
+    /** Whole amounts of money, signed: "+₹2,060" or "−₹1,120". */
+    fun signedMoney(value: Double, currency: Currency): String {
         val sign = if (value < 0 && !isZero(value, 0)) MINUS else "+"
-        return sign + RUPEE + group(rounded(value, 0).toPlainString())
+        return sign + currency.symbol + group(rounded(value, 0).toPlainString(), currency.indian)
     }
 
-    /** A price, two decimals: "₹1,312.00". */
-    fun price(value: Double): String {
-        val text = rounded(value, 2).toPlainString()
+    /** A price in the currency's decimals: "₹1,312.00" (India), "$1,234,567.00". */
+    fun price(value: Double, currency: Currency): String {
+        val places = currency.decimals
+        val text = rounded(value, places).toPlainString()
         val whole = text.substringBefore('.')
-        val sign = if (value < 0 && !isZero(value, 2)) MINUS else ""
-        return sign + RUPEE + group(whole) + "." + text.substringAfter('.')
+        val sign = if (value < 0 && !isZero(value, places)) MINUS else ""
+        val fraction = if (places > 0) "." + text.substringAfter('.') else ""
+        return sign + currency.symbol + group(whole, currency.indian) + fraction
     }
 
-    /** A signed price change, two decimals: "+₹25.75". */
-    fun signedPrice(value: Double): String {
-        val text = rounded(value, 2).toPlainString()
-        val sign = if (value < 0 && !isZero(value, 2)) MINUS else "+"
-        return sign + RUPEE + group(text.substringBefore('.')) + "." + text.substringAfter('.')
+    /** A signed price change in the currency's decimals: "+₹25.75". */
+    fun signedPrice(value: Double, currency: Currency): String {
+        val places = currency.decimals
+        val text = rounded(value, places).toPlainString()
+        val sign = if (value < 0 && !isZero(value, places)) MINUS else "+"
+        val fraction = if (places > 0) "." + text.substringAfter('.') else ""
+        return sign + currency.symbol + group(text.substringBefore('.'), currency.indian) + fraction
     }
 
     /** A signed percentage, two decimals: "+4.98%" or "−0.31%". */

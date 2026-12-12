@@ -1,5 +1,7 @@
 package com.finvest.app.ui.screens
 
+import com.finvest.app.ui.components.LocalCurrency
+import com.finvest.app.ui.components.LocalMarket
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -131,6 +133,7 @@ private fun nearStop(p: Position)= (p.distanceToStopPct ?: 100.0) < 6.0
 
 @Composable
 private fun OpenCard(p: Position) {
+    val cur = LocalCurrency.current
     val c = FTheme.colors
     val pnl = p.pnlAmount
     val up = (pnl ?: 0.0) >= 0
@@ -144,26 +147,26 @@ private fun OpenCard(p: Position) {
                     Text(p.symbol, style = FType.symbol.copy(fontSize = FType.sectionTitle.fontSize), color = c.text, maxLines = 1)
                     Row(Modifier.padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                         InfoChip("Since ${Format.dayMonth(p.entryDate)}", if (nearStop(p)) c.warn else c.muted)
-                        if (SurveillanceWords.showChip(p)) SurveillanceChip()
+                        if (SurveillanceWords.showChip(p)) SurveillanceChip(LocalMarket.current?.restrictionLabel.orEmpty())
                     }
                 }
             }
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text(pnl?.let(Format::signedInr) ?: Format.DASH, style = FType.cardNumber, color = if (pnl == null) c.muted else if (up) c.gain else c.loss, modifier = Modifier.weight(1f))
+                Text(pnl?.let { Format.signedMoney(it, cur) } ?: Format.DASH, style = FType.cardNumber, color = if (pnl == null) c.muted else if (up) c.gain else c.loss, modifier = Modifier.weight(1f))
                 p.pnlPct?.let { PnlPill(it) }
             }
             Column {
                 PriceMeter(p.currentStop, p.entryPrice, p.lastClose)
                 Row(Modifier.fillMaxWidth().padding(top = 9.dp)) {
-                    LabelValue("Stop ", Format.price(p.currentStop), c.text, Modifier.weight(1f))
-                    LabelValue("Last ", p.lastClose?.let(Format::price) ?: Format.DASH, lastColor(p))
+                    LabelValue("Stop ", Format.price(p.currentStop, cur), c.text, Modifier.weight(1f))
+                    LabelValue("Last ", p.lastClose?.let { Format.price(it, cur) } ?: Format.DASH, lastColor(p))
                 }
             }
         },
         stub = {
             StubFact("Shares", p.sharesRemaining.toString())
-            StubFact("Entry", Format.price(p.entryPrice))
-            StubFact(if (locked >= 0) "Locked if stopped" else "If stopped", Format.signedInr(locked), if (locked >= 0) c.gain else c.loss, end = true)
+            StubFact("Entry", Format.price(p.entryPrice, cur))
+            StubFact(if (locked >= 0) "Locked if stopped" else "If stopped", Format.signedMoney(locked, cur), if (locked >= 0) c.gain else c.loss, end = true)
         },
     )
 }
@@ -187,12 +190,13 @@ fun LabelValue(label: String, value: String, valueColor: androidx.compose.ui.gra
 
 @Composable
 private fun OpenRow(p: Position, modifier: Modifier, onClick: () -> Unit) {
+    val cur = LocalCurrency.current
     val c = FTheme.colors
     val pnl = p.pnlAmount
     val up = (pnl ?: 0.0) >= 0
     TicketRow(
         barColor = if (up) c.gain else c.loss,
-        stubFigure = pnl?.let(Format::signedInr) ?: Format.DASH,
+        stubFigure = pnl?.let { Format.signedMoney(it, cur) } ?: Format.DASH,
         stubCaption = p.pnlPct?.let(Format::pct) ?: Format.DASH,
         stubFigureColor = if (pnl == null) c.muted else if (up) c.gain else c.loss,
         onClick = onClick,
@@ -204,7 +208,7 @@ private fun OpenRow(p: Position, modifier: Modifier, onClick: () -> Unit) {
             Text(p.symbol, style = FType.symbol, color = c.text, maxLines = 1)
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                 InfoChip("Since ${Format.dayMonth(p.entryDate)}", if (nearStop(p)) c.warn else c.muted)
-                if (SurveillanceWords.showChip(p)) SurveillanceChip()
+                if (SurveillanceWords.showChip(p)) SurveillanceChip(LocalMarket.current?.restrictionLabel.orEmpty())
             }
             MiniMeter(p.currentStop, p.entryPrice, p.lastClose, Modifier.fillMaxWidth(0.8f))
         }
@@ -213,6 +217,7 @@ private fun OpenRow(p: Position, modifier: Modifier, onClick: () -> Unit) {
 
 @Composable
 private fun ClosedCard(t: ClosedTrade) {
+    val cur = LocalCurrency.current
     val c = FTheme.colors
     val win = Figures.isWin(t)
     val col = if (win) c.gain else c.loss
@@ -234,7 +239,7 @@ private fun ClosedCard(t: ClosedTrade) {
                 }
             }
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text(Format.signedInr(t.netPnl), style = FType.cardNumber, color = col, modifier = Modifier.weight(1f))
+                Text(Format.signedMoney(t.netPnl, cur), style = FType.cardNumber, color = col, modifier = Modifier.weight(1f))
                 ResultPill(win)
             }
             Column {
@@ -246,8 +251,8 @@ private fun ClosedCard(t: ClosedTrade) {
             }
         },
         stub = {
-            StubFact("Bought", Format.price(t.entryPrice))
-            StubFact("Sold", Format.price(t.exitPrice))
+            StubFact("Bought", Format.price(t.entryPrice, cur))
+            StubFact("Sold", Format.price(t.exitPrice, cur))
             StubFact("Return", t.returnPct?.let(Format::pct) ?: Format.DASH, col, end = true)
         },
     )
@@ -266,13 +271,14 @@ private fun ResultPill(win: Boolean) {
 
 @Composable
 private fun ClosedRow(t: ClosedTrade, modifier: Modifier) {
+    val cur = LocalCurrency.current
     val c = FTheme.colors
     val win = Figures.isWin(t)
     val col = if (win) c.gain else c.loss
     val held = Format.daysBetween(t.entryDate, t.exitDate)
     TicketRow(
         barColor = col,
-        stubFigure = Format.signedInr(t.netPnl),
+        stubFigure = Format.signedMoney(t.netPnl, cur),
         stubCaption = t.returnPct?.let(Format::pct) ?: Format.DASH,
         stubFigureColor = col,
         stubCaptionColor = col,

@@ -11,6 +11,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -26,6 +27,7 @@ import com.finvest.app.ui.components.FCard
 import com.finvest.app.ui.components.FIcon
 import com.finvest.app.ui.components.FIcons
 import com.finvest.app.ui.components.FailureCard
+import com.finvest.app.ui.components.MarketDropdown
 import com.finvest.app.ui.components.Monogram
 import com.finvest.app.ui.components.PageFrame
 import com.finvest.app.ui.components.RoundIconButton
@@ -35,6 +37,7 @@ import com.finvest.app.ui.components.ValidationIcon
 import com.finvest.app.ui.open
 import com.finvest.app.ui.theme.FTheme
 import com.finvest.app.ui.theme.FType
+import com.finvest.app.util.Markets
 import com.finvest.app.util.StrategyWords
 import kotlinx.coroutines.launch
 
@@ -49,6 +52,9 @@ fun StrategiesPage(vm: AppViewModel, nav: NavHostController) {
     val scope = rememberCoroutineScope()
     var refreshing by remember { mutableStateOf(false) }
     var problem by remember { mutableStateOf<String?>(null) }
+    // The dropdown starts on the home market (India); the list comes from GET /markets.
+    var chosen by rememberSaveable { mutableStateOf<String?>(null) }
+    val market = Markets.selected(data.markets, chosen)
     PageFrame(
         "Strategies",
         onBack = { nav.popBackStack() },
@@ -57,11 +63,11 @@ fun StrategiesPage(vm: AppViewModel, nav: NavHostController) {
                 FIcons.REFRESH,
                 if (refreshing) "Refreshing the strategies" else "Refresh the strategies",
                 {
-                    if (!refreshing) {
+                    if (!refreshing && market != null) {
                         refreshing = true
                         problem = null
                         scope.launch {
-                            vm.refreshStrategies().onFailure { problem = ApiClient.failureOf(it).message }
+                            vm.refreshStrategies(market.name).onFailure { problem = ApiClient.failureOf(it).message }
                             refreshing = false
                         }
                     }
@@ -71,13 +77,14 @@ fun StrategiesPage(vm: AppViewModel, nav: NavHostController) {
             )
         },
     ) {
+        MarketDropdown(data.markets, market?.name, { chosen = it })
         data.failure?.let { FailureCard(it.message, it.network, vm::refresh) }
         problem?.let { StatusBanner("Not refreshed.", it, c.loss, Modifier.fillMaxWidth()) }
         if (refreshing) {
             Text("Refreshing the strategies…", style = FType.label.copy(fontWeight = FontWeight.Medium), color = c.muted, modifier = Modifier.padding(horizontal = 4.dp))
         }
-        StrategyWords.ordered(data.strategies).forEach { s ->
-            FCard(Modifier.fillMaxWidth().alpha(if (s.active) 1f else 0.55f), onClick = { nav.open(Routes.strategy(s.strategyId)) }, padding = 0.dp) {
+        StrategyWords.ordered(data.strategiesOf(market?.name.orEmpty())).forEach { s ->
+            FCard(Modifier.fillMaxWidth().alpha(if (s.active) 1f else 0.55f), onClick = { nav.open(Routes.strategy(s.strategyId, market?.name)) }, padding = 0.dp) {
                 Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     Monogram(s.name.split(' ').filter { it.isNotEmpty() }.joinToString("") { it.take(1) }.take(2).uppercase())
                     Column(Modifier.weight(1f)) {

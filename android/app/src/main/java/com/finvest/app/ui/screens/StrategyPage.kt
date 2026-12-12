@@ -21,6 +21,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -29,6 +30,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.finvest.app.net.ApiClient
+import com.finvest.app.net.Currency
 import com.finvest.app.net.StrategyDetail
 import com.finvest.app.net.Validation
 import com.finvest.app.net.ValidationStatus
@@ -46,6 +48,7 @@ import com.finvest.app.ui.components.FailureCard
 import com.finvest.app.ui.components.FoilText
 import com.finvest.app.ui.components.HeroCard
 import com.finvest.app.ui.components.LiveDot
+import com.finvest.app.ui.components.MarketDropdown
 import com.finvest.app.ui.components.ModeBadge
 import com.finvest.app.ui.components.PageFrame
 import com.finvest.app.ui.components.SectionHeader
@@ -56,6 +59,7 @@ import com.finvest.app.ui.components.pill
 import com.finvest.app.ui.theme.FTheme
 import com.finvest.app.ui.theme.FType
 import com.finvest.app.util.Format
+import com.finvest.app.util.Markets
 import com.finvest.app.util.StrategyWords
 import com.finvest.app.util.ValidationWords
 import kotlinx.coroutines.CoroutineScope
@@ -68,18 +72,24 @@ import kotlinx.coroutines.launch
  * owner also Backtest and validate (with its progress) and Set status.
  */
 @Composable
-fun StrategyPage(vm: AppViewModel, strategyId: String, onBack: () -> Unit, onAccount: (String) -> Unit) {
+fun StrategyPage(vm: AppViewModel, strategyId: String, startMarket: String?, onBack: () -> Unit, onAccount: (String) -> Unit) {
     val c = FTheme.colors
     val me by vm.me.collectAsStateWithLifecycle()
+    val data by vm.data.collectAsStateWithLifecycle()
     var detail by remember { mutableStateOf<StrategyDetail?>(null) }
     var failure by remember { mutableStateOf<ApiClient.Failure?>(null) }
     var attempt by remember { mutableIntStateOf(0) }
-    LaunchedEffect(strategyId, attempt) {
-        vm.strategy(strategyId)
+    // The dropdown starts on the market the Strategies page had open, else the home market (India).
+    var chosen by rememberSaveable { mutableStateOf(startMarket) }
+    val market = Markets.selected(data.markets, chosen)
+    LaunchedEffect(strategyId, market?.name, attempt) {
+        val name = market?.name ?: return@LaunchedEffect
+        vm.strategy(strategyId, name)
             .onSuccess { detail = it; failure = null }
             .onFailure { failure = ApiClient.failureOf(it) }
     }
     PageFrame("Strategy", onBack) {
+        MarketDropdown(data.markets, market?.name, { chosen = it; detail = null })
         failure?.let { FailureCard(it.message, it.network) { attempt++ } }
         val s = detail ?: return@PageFrame
         HeroCard(Modifier.fillMaxWidth()) {
@@ -107,9 +117,9 @@ fun StrategyPage(vm: AppViewModel, strategyId: String, onBack: () -> Unit, onAcc
         if (!s.active) {
             StatusBanner("Inactive.", "This strategy is no longer in the code. It cannot be validated or have its status set.", c.muted, Modifier.fillMaxWidth())
         }
-        ValidationCard(s.validation)
-        if (me?.isOwner == true && s.active) {
-            OwnerActions(vm, s, onChanged = { attempt++ })
+        ValidationCard(s.validation, market?.currency ?: Markets.NO_CURRENCY, Markets.shortBenchmark(market?.benchmark?.name.orEmpty()))
+        if (me?.isOwner == true && s.active && market != null) {
+            OwnerActions(vm, s, market.name, onChanged = { attempt++ })
         }
         SectionHeader("Used by", if (s.accountsUsing.isEmpty()) null else "Tap to open the account")
         if (s.accountsUsing.isEmpty()) {
@@ -131,7 +141,7 @@ fun StrategyPage(vm: AppViewModel, strategyId: String, onBack: () -> Unit, onAcc
 
 /** The strategy's latest validation: verdict, whether it is for the current settings, the gates, the windows. */
 @Composable
-private fun ValidationCard(v: Validation?) {
+private fun ValidationCard(v: Validation?, currency: Currency, benchmark: String) {
     val c = FTheme.colors
     val muted = FType.label.copy(fontWeight = FontWeight.Medium)
     FCard(Modifier.fillMaxWidth()) {
@@ -172,8 +182,8 @@ private fun ValidationCard(v: Validation?) {
                         } else {
                             FIcon(FIcons.CLOSE, c.loss, 18.dp, description = "Not passed")
                         }
-                        Text(ValidationWords.gateName(g.gate), style = FType.body.copy(fontWeight = FontWeight.SemiBold), color = c.text, modifier = Modifier.weight(1f))
-                        Text(ValidationWords.gateLine(g, f.baseline), style = muted, color = c.muted, textAlign = TextAlign.End)
+                        Text(ValidationWords.gateName(g.gate, benchmark), style = FType.body.copy(fontWeight = FontWeight.SemiBold), color = c.text, modifier = Modifier.weight(1f))
+                        Text(ValidationWords.gateLine(g, f.baseline, currency, benchmark), style = muted, color = c.muted, textAlign = TextAlign.End)
                     }
                 }
                 if (baselineNotRun) {
@@ -196,7 +206,7 @@ private fun ValidationCard(v: Validation?) {
         ValidationWords.reason(f?.reason)?.let {
             Text(it, style = FType.body.copy(fontWeight = FontWeight.SemiBold), color = c.text, modifier = Modifier.padding(top = 10.dp))
         }
-        Text(ValidationWords.inSample(f?.inSample), style = muted, color = c.muted, modifier = Modifier.padding(top = 10.dp))
+        Text(ValidationWords.inSample(f?.inSample, currency, benchmark), style = muted, color = c.muted, modifier = Modifier.padding(top = 10.dp))
     }
 }
 
@@ -205,6 +215,7 @@ private fun ValidationCard(v: Validation?) {
 class ValidationHolder(
     private val vm: AppViewModel,
     private val strategyId: String,
+    private val market: String,
     private val scope: CoroutineScope,
     private val onChanged: () -> Unit,
 ) {
@@ -224,7 +235,7 @@ class ValidationHolder(
     val running: Boolean get() = watching || status?.running == true
 
     suspend fun load(): ValidationStatus? {
-        val result = vm.validation(strategyId)
+        val result = vm.validation(strategyId, market)
         result.onSuccess { status = it }
         return result.getOrNull()
     }
@@ -235,7 +246,7 @@ class ValidationHolder(
         busy = true
         actionError = null
         scope.launch {
-            vm.validate(strategyId)
+            vm.validate(strategyId, market)
                 .onSuccess { watch() }
                 .onFailure { actionError = ApiClient.failureOf(it).message; load() }
             busy = false
@@ -269,10 +280,10 @@ class ValidationHolder(
 }
 
 @Composable
-private fun rememberValidation(vm: AppViewModel, strategyId: String, onChanged: () -> Unit): ValidationHolder {
+private fun rememberValidation(vm: AppViewModel, strategyId: String, market: String, onChanged: () -> Unit): ValidationHolder {
     val scope = rememberCoroutineScope()
-    val holder = remember(strategyId) { ValidationHolder(vm, strategyId, scope, onChanged) }
-    LaunchedEffect(strategyId) {
+    val holder = remember(strategyId, market) { ValidationHolder(vm, strategyId, market, scope, onChanged) }
+    LaunchedEffect(strategyId, market) {
         if (holder.load()?.running == true) holder.watch()
     }
     return holder
@@ -280,10 +291,10 @@ private fun rememberValidation(vm: AppViewModel, strategyId: String, onChanged: 
 
 /** Owner only: Backtest and validate with its progress, and Set status. */
 @Composable
-private fun OwnerActions(vm: AppViewModel, s: StrategyDetail, onChanged: () -> Unit) {
+private fun OwnerActions(vm: AppViewModel, s: StrategyDetail, market: String, onChanged: () -> Unit) {
     val c = FTheme.colors
     val scope = rememberCoroutineScope()
-    val h = rememberValidation(vm, s.strategyId, onChanged)
+    val h = rememberValidation(vm, s.strategyId, market, onChanged)
     var confirmRun by remember { mutableStateOf(false) }
     var approving by remember { mutableStateOf(false) }
     var statusBusy by remember { mutableStateOf(false) }
@@ -295,7 +306,7 @@ private fun OwnerActions(vm: AppViewModel, s: StrategyDetail, onChanged: () -> U
         statusBusy = true
         statusError = null
         scope.launch {
-            vm.setStatus(s.strategyId, backtest, paper)
+            vm.setStatus(s.strategyId, market, backtest, paper)
                 .onSuccess { onChanged() }
                 .onFailure { statusError = ApiClient.failureOf(it).message }
             statusBusy = false

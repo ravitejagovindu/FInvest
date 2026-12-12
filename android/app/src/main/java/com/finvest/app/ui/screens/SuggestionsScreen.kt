@@ -1,5 +1,7 @@
 package com.finvest.app.ui.screens
 
+import com.finvest.app.net.Currency
+import com.finvest.app.ui.components.LocalCurrency
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -142,22 +144,22 @@ private fun reasonWords(t: Suggestion): String? = Reasons.words(t.reason).ifEmpt
 private fun sentence(words: String?): String? = words?.let { if (it.endsWith('.')) it else "$it." }
 
 /** The shares line, the same on rows and cards. */
-private fun sharesLine(t: Suggestion): String {
+private fun sharesLine(t: Suggestion, cur: Currency): String {
     val planned = t.sharesPlanned ?: 0
     val bought = t.sharesBought ?: 0
     return when (Figures.state(t)) {
         TicketState.BLOCKED -> reasonWords(t) ?: "Not bought"
         TicketState.CANCELLED -> reasonWords(t) ?: "Not bought"
         TicketState.REDUCED -> "$bought of $planned shares bought"
-        TicketState.FILLED -> "${Format.shares(bought)} at ${t.fillPrice?.let(Format::price) ?: Format.DASH}"
+        TicketState.FILLED -> "${Format.shares(bought)} at ${t.fillPrice?.let { Format.price(it, cur) } ?: Format.DASH}"
         TicketState.PENDING -> "${Format.shares(planned)} at the open"
     }
 }
 
 private fun notBought(t: Suggestion) = Figures.state(t).let { it == TicketState.BLOCKED || it == TicketState.CANCELLED }
 
-private fun amountText(t: Suggestion): String =
-    if (notBought(t)) Format.DASH else Figures.ticketAmount(t)?.let(Format::inr) ?: Format.DASH
+private fun amountText(t: Suggestion, cur: Currency): String =
+    if (notBought(t)) Format.DASH else Figures.ticketAmount(t)?.let { Format.money(it, cur) } ?: Format.DASH
 
 private fun amountCaption(t: Suggestion): String = when (Figures.state(t)) {
     TicketState.BLOCKED, TicketState.CANCELLED -> "nothing bought"
@@ -168,6 +170,7 @@ private fun amountCaption(t: Suggestion): String = when (Figures.state(t)) {
 /** One suggestion as a ticket card: the story above the cut, signal price, stop and risk in the stub. */
 @Composable
 private fun SuggestionCard(t: Suggestion) {
+    val cur = LocalCurrency.current
     val c = FTheme.colors
     val state = Figures.state(t)
     val col = stateColor(c, state)
@@ -186,32 +189,33 @@ private fun SuggestionCard(t: Suggestion) {
             }
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom) {
                 Column(Modifier.weight(1f)) {
-                    Text(amountText(t), style = FType.cardNumber, color = if (notBought(t)) c.muted else c.text, maxLines = 1)
+                    Text(amountText(t, cur), style = FType.cardNumber, color = if (notBought(t)) c.muted else c.text, maxLines = 1)
                     Text(amountCaption(t), style = FType.label, color = c.muted)
                 }
             }
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Box(Modifier.weight(1f)) { DetailLine(sharesLine(t)) }
+                Box(Modifier.weight(1f)) { DetailLine(sharesLine(t, cur)) }
                 DetailLine("Signal ${Format.shortDate(t.signalDate)}")
             }
         },
         stub = {
-            StubFact("Signal price", t.referencePrice?.let(Format::price) ?: Format.DASH)
-            StubFact("Stop price", t.stop?.let(Format::price) ?: Format.DASH)
-            StubFact("Risk", Figures.ticketRisk(t)?.let(Format::inr) ?: Format.DASH, end = true)
+            StubFact("Signal price", t.referencePrice?.let { Format.price(it, cur) } ?: Format.DASH)
+            StubFact("Stop price", t.stop?.let { Format.price(it, cur) } ?: Format.DASH)
+            StubFact("Risk", Figures.ticketRisk(t)?.let { Format.money(it, cur) } ?: Format.DASH, end = true)
         },
     )
 }
 
 @Composable
 private fun SuggestionRow(t: Suggestion, modifier: Modifier, onClick: () -> Unit) {
+    val cur = LocalCurrency.current
     val c = FTheme.colors
     val state = Figures.state(t)
     val col = stateColor(c, state)
-    val line = sharesLine(t)
+    val line = sharesLine(t, cur)
     TicketRow(
         barColor = col,
-        stubFigure = amountText(t),
+        stubFigure = amountText(t, cur),
         stubCaption = amountCaption(t),
         onClick = onClick,
         modifier = modifier,
@@ -234,6 +238,7 @@ private fun SuggestionRow(t: Suggestion, modifier: Modifier, onClick: () -> Unit
 /** The suggestion sheet: header, fact tiles, one status banner. */
 @Composable
 private fun SuggestionSheet(t: Suggestion, data: AppData, onDismiss: () -> Unit) {
+    val cur = LocalCurrency.current
     val c = FTheme.colors
     val state = Figures.state(t)
     val col = stateColor(c, state)
@@ -255,15 +260,15 @@ private fun SuggestionSheet(t: Suggestion, data: AppData, onDismiss: () -> Unit)
             if (state == TicketState.FILLED || state == TicketState.REDUCED) {
                 add(Triple("Shares bought", t.sharesBought?.toString() ?: Format.DASH, if (state == TicketState.REDUCED) c.warn else c.text))
             }
-            add(Triple("Signal price", t.referencePrice?.let(Format::price) ?: Format.DASH, c.text))
-            t.fillPrice?.let { add(Triple("Fill price", Format.price(it), c.text)) }
-            add(Triple("Stop price", t.stop?.let(Format::price) ?: Format.DASH, c.text))
-            add(Triple("Amount", Figures.ticketAmount(t)?.let(Format::inr) ?: Format.DASH, c.text))
+            add(Triple("Signal price", t.referencePrice?.let { Format.price(it, cur) } ?: Format.DASH, c.text))
+            t.fillPrice?.let { add(Triple("Fill price", Format.price(it, cur), c.text)) }
+            add(Triple("Stop price", t.stop?.let { Format.price(it, cur) } ?: Format.DASH, c.text))
+            add(Triple("Amount", Figures.ticketAmount(t)?.let { Format.money(it, cur) } ?: Format.DASH, c.text))
             val risk = Figures.ticketRisk(t)
             val riskText = when {
                 risk == null -> Format.DASH
-                value != null && value > 0 -> "${Format.inr(risk)} Â· ${Format.plainPct(risk / value * 100)}"
-                else -> Format.inr(risk)
+                value != null && value > 0 -> "${Format.money(risk, cur)} Â· ${Format.plainPct(risk / value * 100)}"
+                else -> Format.money(risk, cur)
             }
             add(Triple("Risk", riskText, c.text))
             add(Triple("Strategy", strategy, c.text))

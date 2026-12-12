@@ -1,4 +1,4 @@
-"""The backend for the Android app: 28 APIs, all data through core.service.api.
+"""The backend for the Android app: 29 APIs, all data through core.service.api.
 
 Every API except POST /register, POST /login and POST /reset-password needs
 the header Authorization: Bearer <token>; a missing or unknown token gets 401.
@@ -6,6 +6,8 @@ POST /jobs/run and POST /accounts/{id}/catch-up also start one script,
 scripts.run_pass, in the background. POST /strategies/refresh runs
 scripts.register_strategies and waits for it; POST /strategies/{id}/validate
 starts a validation (core.backtesting.validation) in the background.
+The market-aware routes take ?market= (a body field on a POST); a missing one
+means the home market.
 """
 
 import logging
@@ -187,9 +189,14 @@ def reset_user(username: str, signed: Signed = Depends(signed_in)):
     return door.owner_reset_user(DATA_DIR, signed.token, username)
 
 
+@app.get("/markets")
+def markets(user: dict = Depends(current_user)):
+    return door.market_list()
+
+
 @app.get("/cost-defaults")
-def cost_defaults(user: dict = Depends(current_user)):
-    return door.cost_defaults(DATA_DIR)
+def cost_defaults(market: Optional[str] = None, user: dict = Depends(current_user)):
+    return door.cost_defaults(DATA_DIR, market)
 
 
 # Accounts, strategies and the market status
@@ -215,10 +222,12 @@ def daily_values(account_id: str, since: Optional[str] = None,
 def performance(account_id: str, user: dict = Depends(current_user)):
     acct = door.get_account(DATA_DIR, user, account_id)
     daily = door.daily_values(DATA_DIR, user, account_id)
-    nifty = []
+    benchmark = []
     if daily:
-        nifty = door.benchmark(DATA_DIR, daily[0]["date"], daily[-1]["date"])
-    return computed.performance(acct, daily, nifty)
+        benchmark = door.benchmark(
+            DATA_DIR, daily[0]["date"], daily[-1]["date"], acct["market"]
+        )
+    return computed.performance(acct, daily, benchmark, door.market_named(acct["market"]).benchmark["name"])
 
 
 @app.get("/accounts/{account_id}/positions")
@@ -237,21 +246,23 @@ def suggestions(account_id: str, user: dict = Depends(current_user)):
 
 
 @app.get("/strategies")
-def strategies(user: dict = Depends(current_user)):
-    return door.strategies(DATA_DIR, user)
+def strategies(market: Optional[str] = None, user: dict = Depends(current_user)):
+    return door.strategies(DATA_DIR, user, market)
 
 
 @app.get("/strategies/{strategy_id}")
-def get_strategy(strategy_id: str, user: dict = Depends(current_user)):
-    return door.get_strategy(DATA_DIR, user, strategy_id)
+def get_strategy(strategy_id: str, market: Optional[str] = None,
+                 user: dict = Depends(current_user)):
+    return door.get_strategy(DATA_DIR, user, strategy_id, market)
 
 
 @app.get("/status")
-def status(user: dict = Depends(current_user)):
-    return door.data_status(DATA_DIR)
+def status(market: Optional[str] = None, user: dict = Depends(current_user)):
+    return door.data_status(DATA_DIR, market)
 
 
 class NewAccount(BaseModel):
+    market: str
     name: str
     mode: str
     start_capital: float
@@ -278,17 +289,17 @@ def delete_account(account_id: str, user: dict = Depends(current_user)):
 
 
 @app.get("/jobs")
-def jobs(user: dict = Depends(current_user)):
-    return door.jobs(DATA_DIR, user)
+def jobs(market: Optional[str] = None, user: dict = Depends(current_user)):
+    return door.jobs(DATA_DIR, user, market_name=market)
 
 
-def _start_pass(account_id=None):
-    """Start scripts.run_pass detached, its output appended to logs/pass.log.
-    With account_id, the pass catches up that account only."""
+def _start_pass(market_name, account_id=None):
+    """Start scripts.run_pass for a market detached, its output appended to
+    logs/pass.log. With account_id, the pass catches up that account only."""
     data_dir = Path(DATA_DIR).resolve()
     command = [
         sys.executable, "-m", "scripts.run_pass", "--data-dir", str(data_dir),
-        "--market", "india",
+        "--market", market_name,
     ]
     if account_id is not None:
         command += ["--account", account_id]
@@ -320,23 +331,29 @@ def _start_detached(command, log_name):
         )
 
 
+class MarketBody(BaseModel):
+    market: Optional[str] = None
+
+
 @app.post("/jobs/run", status_code=202)
-def run_pass(user: dict = Depends(current_user)):
-    door.run_pass_allowed(DATA_DIR, user)
-    _start_pass()
+def run_pass(body: Optional[MarketBody] = None, user: dict = Depends(current_user)):
+    market_name = door.market_named(body.market if body else None).name
+    door.run_pass_allowed(DATA_DIR, user, market_name)
+    _start_pass(market_name)
     return {"started": True}
 
 
 @app.post("/accounts/{account_id}/catch-up", status_code=202)
 def catch_up(account_id: str, user: dict = Depends(current_user)):
     door.catch_up_allowed(DATA_DIR, user, account_id)
-    _start_pass(account_id)
+    market_name = door.get_account(DATA_DIR, user, account_id)["market"]
+    _start_pass(market_name, account_id)
     return {"started": True}
 
 
 @app.post("/jobs/clear-stuck")
-def clear_stuck(user: dict = Depends(current_user)):
-    return door.clear_stuck_run(DATA_DIR, user)
+def clear_stuck(body: Optional[MarketBody] = None, user: dict = Depends(current_user)):
+    return door.clear_stuck_run(DATA_DIR, user, body.market if body else None)
 
 
 # Strategy actions
@@ -385,9 +402,12 @@ def refresh_strategies(user: dict = Depends(current_user)):
 
 
 @app.post("/strategies/{strategy_id}/validate", status_code=202)
-def validate_strategy(strategy_id: str, user: dict = Depends(current_user)):
-    """Owner only: start a validation (backtest and validate) in the background."""
-    door.validation_allowed(DATA_DIR, user, strategy_id)
+def validate_strategy(strategy_id: str, market: Optional[str] = None,
+                      user: dict = Depends(current_user)):
+    """Owner only: start a validation (backtest and validate) of a strategy in a
+    market in the background."""
+    market_name = door.market_named(market).name
+    door.validation_allowed(DATA_DIR, user, strategy_id, market_name)
     if BACKTEST_DIR is None:
         return _error(
             409, "no_backtest_dir",
@@ -397,6 +417,7 @@ def validate_strategy(strategy_id: str, user: dict = Depends(current_user)):
         [
             sys.executable, "-m", "core.backtesting.validation",
             "--strategy", strategy_id,
+            "--market", market_name,
             "--backtest-dir", str(Path(BACKTEST_DIR).resolve()),
             "--live-dir", str(Path(DATA_DIR).resolve()),
         ],
@@ -406,18 +427,21 @@ def validate_strategy(strategy_id: str, user: dict = Depends(current_user)):
 
 
 @app.get("/strategies/{strategy_id}/validation")
-def validation_progress(strategy_id: str, user: dict = Depends(current_user)):
-    return door.validation_progress(DATA_DIR, user, strategy_id)
+def validation_progress(strategy_id: str, market: Optional[str] = None,
+                        user: dict = Depends(current_user)):
+    return door.validation_progress(DATA_DIR, user, strategy_id, market)
 
 
 class StrategyStatus(BaseModel):
     backtest: Optional[str] = None
     paper: Optional[str] = None
+    market: Optional[str] = None
 
 
 @app.post("/strategies/{strategy_id}/status")
 def set_strategy_status(strategy_id: str, body: StrategyStatus,
                         user: dict = Depends(current_user)):
     return door.set_status(
-        DATA_DIR, user, strategy_id, backtest=body.backtest, paper=body.paper
+        DATA_DIR, user, strategy_id, backtest=body.backtest, paper=body.paper,
+        market_name=body.market,
     )

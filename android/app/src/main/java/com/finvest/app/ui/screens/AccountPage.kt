@@ -41,6 +41,7 @@ import com.finvest.app.ui.components.HeroCard
 import com.finvest.app.ui.components.LabeledField
 import com.finvest.app.ui.components.LimitBar
 import com.finvest.app.ui.components.LiveDot
+import com.finvest.app.ui.components.MarketTag
 import com.finvest.app.ui.components.ModeBadge
 import com.finvest.app.ui.components.PageFrame
 import com.finvest.app.ui.components.PrimaryButton
@@ -56,6 +57,7 @@ import com.finvest.app.ui.theme.FTheme
 import com.finvest.app.ui.theme.FType
 import com.finvest.app.util.Figures
 import com.finvest.app.util.Format
+import com.finvest.app.util.Markets
 import com.finvest.app.util.StrategyWords
 import kotlinx.coroutines.launch
 
@@ -68,7 +70,7 @@ fun AccountPage(vm: AppViewModel, accountId: String, onBack: () -> Unit, onViewe
     var failure by remember { mutableStateOf<ApiClient.Failure?>(null) }
     var attempt by remember { mutableIntStateOf(0) }
     var deleting by remember { mutableStateOf(false) }
-    val jobsHolder = rememberJobs(vm, accountId to data.accounts)
+    val jobsHolder = rememberJobs(vm, data.accounts.firstOrNull { it.accountId == accountId }?.market, accountId to data.accounts)
 
     LaunchedEffect(accountId, attempt, data.accounts) {
         vm.accountPage(accountId)
@@ -77,6 +79,8 @@ fun AccountPage(vm: AppViewModel, accountId: String, onBack: () -> Unit, onViewe
     }
 
     val account = loaded?.first ?: data.accounts.firstOrNull { it.accountId == accountId }
+    val market = data.marketOf(account)
+    val cur = market?.currency ?: Markets.NO_CURRENCY
     PageFrame(account?.name ?: "Account", onBack) {
         failure?.let { FailureCard(it.message, it.network) { attempt++ } }
         if (account == null) return@PageFrame
@@ -89,21 +93,24 @@ fun AccountPage(vm: AppViewModel, accountId: String, onBack: () -> Unit, onViewe
                     LiveDot(c.gain)
                     Text("${statusWord(account.status, account.statusReason)} · since ${Format.fullDate(account.startDate)}".uppercase(), style = FType.overline, color = c.heroInk2)
                 }
-                ModeBadge(account.mode, onHero = true)
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    market?.let { MarketTag(it.label, onHero = true) }
+                    ModeBadge(account.mode, onHero = true)
+                }
             }
-            FoilText(Format.inr(account.value ?: account.startCapital), FType.heroNumber.copy(fontSize = FType.heroNumber.fontSize * 0.9f), Modifier.padding(top = 10.dp))
+            FoilText(Format.money(account.value ?: account.startCapital, cur), FType.heroNumber.copy(fontSize = FType.heroNumber.fontSize * 0.9f), Modifier.padding(top = 10.dp))
             Row(Modifier.padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 val style = FType.label.copy(fontSize = FType.label.fontSize * 1.04f, fontWeight = FontWeight.Bold)
                 if (account.gainAmount != null && account.gainPct != null) {
-                    Text("${Format.signedInr(account.gainAmount)} · ${Format.pct(account.gainPct)}", style = style, color = c.accentInk, modifier = Modifier.goldPill().padding(horizontal = 12.dp, vertical = 6.dp))
+                    Text("${Format.signedMoney(account.gainAmount, cur)} · ${Format.pct(account.gainPct)}", style = style, color = c.accentInk, modifier = Modifier.goldPill().padding(horizontal = 12.dp, vertical = 6.dp))
                 }
                 Text("${account.openPositionCount} open · ${account.closedTradeCount} closed", style = style, color = c.heroInk, modifier = Modifier.pill(c.heroInk.copy(alpha = 0.12f)).padding(horizontal = 12.dp, vertical = 6.dp))
             }
             Box(Modifier.fillMaxWidth().padding(top = 18.dp).height(1.dp).background(c.heroInk.copy(alpha = 0.16f)))
             Row(Modifier.fillMaxWidth().padding(top = 14.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                HeroStat("Started with", Format.inr(account.startCapital), Modifier.weight(1f))
-                HeroStat("Cash", Format.inr(account.cash ?: account.startCapital), Modifier.weight(1f))
-                HeroStat("Invested", Format.inr(account.invested ?: 0.0), Modifier.weight(1f))
+                HeroStat("Started with", Format.money(account.startCapital, cur), Modifier.weight(1f))
+                HeroStat("Cash", Format.money(account.cash ?: account.startCapital, cur), Modifier.weight(1f))
+                HeroStat("Invested", Format.money(account.invested ?: 0.0, cur), Modifier.weight(1f))
             }
         }
 
@@ -124,7 +131,7 @@ fun AccountPage(vm: AppViewModel, accountId: String, onBack: () -> Unit, onViewe
                 if (loaded == null) {
                     Text("Loading the positions…", style = FType.label, color = c.muted, modifier = Modifier.padding(vertical = 12.dp))
                 } else {
-                    val limits = Figures.limits(account, positions)
+                    val limits = Figures.limits(account, positions, cur)
                     limits.forEachIndexed { i, m ->
                         Column(Modifier.fillMaxWidth().padding(vertical = 12.dp)) {
                             Row(Modifier.fillMaxWidth()) {

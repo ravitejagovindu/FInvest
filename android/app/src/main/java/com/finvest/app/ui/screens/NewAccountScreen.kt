@@ -25,9 +25,12 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.toMutableStateList
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -39,7 +42,6 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.finvest.app.net.ApiClient
-import com.finvest.app.net.Costs
 import com.finvest.app.net.NewAccountRequest
 import com.finvest.app.ui.AppViewModel
 import com.finvest.app.ui.components.AccentBrush
@@ -48,6 +50,7 @@ import com.finvest.app.ui.components.FCard
 import com.finvest.app.ui.components.FIcon
 import com.finvest.app.ui.components.FIcons
 import com.finvest.app.ui.components.LabeledField
+import com.finvest.app.ui.components.MarketDropdown
 import com.finvest.app.ui.components.PageFrame
 import com.finvest.app.ui.components.PrimaryButton
 import com.finvest.app.ui.components.SecondaryButton
@@ -58,6 +61,7 @@ import com.finvest.app.ui.theme.FTheme
 import com.finvest.app.ui.theme.FType
 import com.finvest.app.util.CostFields
 import com.finvest.app.util.Format
+import com.finvest.app.util.Markets
 import com.finvest.app.util.StrategyWords
 import kotlinx.coroutines.launch
 
@@ -76,31 +80,41 @@ fun NewAccountScreen(vm: AppViewModel, onBack: () -> Unit, onCreated: () -> Unit
     var hold by rememberSaveable { mutableStateOf("12") }
     var total by rememberSaveable { mutableStateOf("15") }
     var sector by rememberSaveable { mutableStateOf("15") }
-    // Inactive strategies are not listed (phase 13).
-    val approved = StrategyWords.usable(data.strategies)
+    // The market comes first: it decides the strategies, the costs and the money (India is preselected).
+    var marketName by rememberSaveable { mutableStateOf<String?>(null) }
+    val market = Markets.selected(data.markets, marketName)
+    val cur = market?.currency ?: Markets.NO_CURRENCY
+    // Inactive strategies are not listed (phase 13); only those Approved in the market are.
+    val approved = Markets.usable(data.strategiesByMarket, market?.name.orEmpty())
     var strategyId by rememberSaveable { mutableStateOf<String?>(null) }
     val chosen = approved.firstOrNull { it.strategyId == strategyId } ?: approved.firstOrNull()
     var busy by rememberSaveable { mutableStateOf(false) }
     var refusal by rememberSaveable { mutableStateOf<String?>(null) }
     // The Costs step: one text per cost, filled once from the defaults.
-    val costTexts = CostFields.FIELDS.mapIndexed { i, _ -> rememberSaveable("cost$i") { mutableStateOf("") } }
-    var defaults by remember { mutableStateOf<Costs?>(null) }
-    var costsFilled by rememberSaveable { mutableStateOf(false) }
+    val fields = market?.let(CostFields::fields).orEmpty()
+    val costTexts = rememberSaveable(
+        market?.name,
+        saver = listSaver(save = { it.toList() }, restore = { it.toMutableStateList() }),
+    ) { mutableStateListOf<String>() }
+    var defaults by remember(market?.name) { mutableStateOf<Map<String, Double>?>(null) }
+    var costsFilled by rememberSaveable(market?.name) { mutableStateOf(false) }
     var defaultsProblem by remember { mutableStateOf<String?>(null) }
     var defaultsTry by remember { mutableIntStateOf(0) }
-    LaunchedEffect(defaultsTry) {
-        vm.costDefaults()
+    LaunchedEffect(market?.name, defaultsTry) {
+        val name = market?.name ?: return@LaunchedEffect
+        vm.costDefaults(name)
             .onSuccess { d ->
                 defaults = d
                 defaultsProblem = null
                 if (!costsFilled) {
-                    CostFields.texts(d).forEachIndexed { i, text -> costTexts[i].value = text }
+                    costTexts.clear()
+                    costTexts.addAll(CostFields.texts(d, fields))
                     costsFilled = true
                 }
             }
             .onFailure { defaultsProblem = ApiClient.failureOf(it).message }
     }
-    val chosenCosts = CostFields.costs(costTexts.map { it.value })
+    val chosenCosts = CostFields.costs(costTexts.toList(), fields)
 
     fun num(s: String) = s.trim().replace(",", "").toDoubleOrNull()
     val step1Ok = name.isNotBlank() && (num(money) ?: 0.0) > 0
@@ -129,11 +143,13 @@ fun NewAccountScreen(vm: AppViewModel, onBack: () -> Unit, onCreated: () -> Unit
                         step += 1
                     } else {
                         val strategy = chosen ?: return@PrimaryButton
+                        val inMarket = market ?: return@PrimaryButton
                         busy = true
                         refusal = null
                         scope.launch {
                             vm.createAccount(
                                 NewAccountRequest(
+                                    market = inMarket.name,
                                     name = name.trim(),
                                     mode = "paper",
                                     startCapital = num(money) ?: 0.0,
@@ -174,6 +190,7 @@ fun NewAccountScreen(vm: AppViewModel, onBack: () -> Unit, onCreated: () -> Unit
                 when (s) {
                     1 -> {
                         StepTitle("Basics")
+                        MarketDropdown(data.markets, market?.name, { marketName = it; strategyId = null })
                         LabeledField("Account name", name, { name = it })
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Text("Type", style = FType.label, color = c.muted)
@@ -183,7 +200,7 @@ fun NewAccountScreen(vm: AppViewModel, onBack: () -> Unit, onCreated: () -> Unit
                             }
                             Text("Live accounts are not available yet", style = FType.label.copy(fontWeight = FontWeight.Medium), color = c.muted)
                         }
-                        LabeledField("Starting money", money, { money = it }, unit = Format.RUPEE, keyboard = KeyboardType.Decimal)
+                        LabeledField("Starting money", money, { money = it }, unit = cur.symbol, keyboard = KeyboardType.Decimal)
                     }
                     2 -> {
                         StepTitle("Risk limits")
@@ -200,10 +217,10 @@ fun NewAccountScreen(vm: AppViewModel, onBack: () -> Unit, onCreated: () -> Unit
                             StatusBanner("Not loaded.", message, c.loss)
                             SecondaryButton("Retry", { defaultsTry += 1 })
                         }
-                        CostFields.FIELDS.forEachIndexed { i, field ->
-                            LabeledField(field.label, costTexts[i].value, { costTexts[i].value = it }, unit = field.unit, keyboard = KeyboardType.Decimal)
+                        fields.forEachIndexed { i, field ->
+                            LabeledField(field.label, costTexts.getOrElse(i) { "" }, { if (i < costTexts.size) costTexts[i] = it }, unit = field.unit, keyboard = KeyboardType.Decimal)
                         }
-                        if (chosenCosts == null && costTexts.all { it.value.isNotBlank() }) {
+                        if (chosenCosts == null && costTexts.size == fields.size && costTexts.all { it.isNotBlank() }) {
                             StatusBanner("Check the costs.", "Each cost is a number of 0 or more; a percentage is at most 100.", c.warn)
                         }
                     }
@@ -235,14 +252,15 @@ fun NewAccountScreen(vm: AppViewModel, onBack: () -> Unit, onCreated: () -> Unit
                     else -> {
                         Column {
                             StepTitle("Review")
+                            ReviewRow("Market", market?.label ?: Format.DASH)
                             ReviewRow("Name", name.trim())
                             ReviewRow("Type", "Paper")
-                            ReviewRow("Starting money", Format.inr(num(money) ?: 0.0))
+                            ReviewRow("Starting money", Format.money(num(money) ?: 0.0, cur))
                             ReviewRow("Risk per trade", "${risk.trim()}%")
                             ReviewRow("Maximum holdings", hold.trim())
                             ReviewRow("Maximum total risk", "${total.trim()}%")
                             ReviewRow("Maximum in one sector", "${sector.trim()}%")
-                            ReviewRow("Costs", costsWords(chosenCosts, defaults))
+                            ReviewRow("Costs", costsWords(chosenCosts, defaults, fields))
                             ReviewRow("Strategy", chosen?.name ?: Format.DASH)
                             Text("These settings can’t be changed after the account is created.", style = FType.label.copy(fontWeight = FontWeight.Medium), color = c.muted, modifier = Modifier.padding(top = 12.dp))
                         }
@@ -258,10 +276,10 @@ fun NewAccountScreen(vm: AppViewModel, onBack: () -> Unit, onCreated: () -> Unit
 private const val STEPS = 4
 
 /** The Review line for the costs: "Standard" when they equal the defaults, else how many were changed. */
-private fun costsWords(chosen: Costs?, defaults: Costs?): String {
+private fun costsWords(chosen: Map<String, Double>?, defaults: Map<String, Double>?, fields: List<CostFields.Field>): String {
     if (chosen == null) return Format.DASH
     if (defaults == null) return "As typed"
-    val n = CostFields.changed(chosen, defaults)
+    val n = CostFields.changed(chosen, defaults, fields)
     return when (n) {
         0 -> "Standard"
         1 -> "1 changed"

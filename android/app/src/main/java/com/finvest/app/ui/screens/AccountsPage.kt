@@ -19,6 +19,7 @@ import com.finvest.app.ui.Routes
 import com.finvest.app.ui.components.DashedAddButton
 import com.finvest.app.ui.components.FCard
 import com.finvest.app.ui.components.FailureCard
+import com.finvest.app.ui.components.MarketTag
 import com.finvest.app.ui.components.ModeBadge
 import com.finvest.app.ui.components.Monogram
 import com.finvest.app.ui.components.PageFrame
@@ -27,6 +28,7 @@ import com.finvest.app.ui.open
 import com.finvest.app.ui.theme.FTheme
 import com.finvest.app.ui.theme.FType
 import com.finvest.app.util.Format
+import com.finvest.app.util.Markets
 
 /** Accounts, opened from Profile: the account cards (tap one for its account page) and + New account. */
 @Composable
@@ -51,10 +53,11 @@ fun AccountsPage(vm: AppViewModel, nav: NavHostController) {
                             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 Text(a.name, style = FType.symbol.copy(fontSize = FType.symbol.fontSize * 1.03f), color = c.text)
                                 ModeBadge(a.mode)
+                                data.marketOf(a)?.let { MarketTag(it.label) }
                             }
                             Text("${a.openPositionCount} open · ${a.closedTradeCount} closed", style = FType.label.copy(fontWeight = FontWeight.Medium), color = c.muted, modifier = Modifier.padding(top = 3.dp))
                         }
-                        AccountFigures(a)
+                        AccountFigures(a, data.marketOf(a)?.currency ?: Markets.NO_CURRENCY)
                     }
                     if (current) {
                         Perforation()

@@ -8,7 +8,6 @@ import com.finvest.app.data.Repository
 import com.finvest.app.net.Account
 import com.finvest.app.net.ApiClient
 import com.finvest.app.net.ConnectionSettings
-import com.finvest.app.net.Costs
 import com.finvest.app.net.FinvestApi
 import com.finvest.app.net.JobRun
 import com.finvest.app.net.Jobs
@@ -148,30 +147,31 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     suspend fun resetUser(username: String): Result<UserReset> = repository.resetUser(username.trim())
 
-    suspend fun costDefaults(): Result<Costs> = repository.costDefaults()
+    suspend fun costDefaults(market: String): Result<Map<String, Double>> = repository.costDefaults(market)
 
     suspend fun accountPage(accountId: String): Result<Pair<Account, List<Position>>> = repository.accountPage(accountId)
 
-    suspend fun strategy(strategyId: String): Result<StrategyDetail> = repository.strategy(strategyId)
+    suspend fun strategy(strategyId: String, market: String): Result<StrategyDetail> = repository.strategy(strategyId, market)
 
     suspend fun createAccount(body: NewAccountRequest): Result<Account> = repository.createAccount(body)
 
     suspend fun deleteAccount(accountId: String): Result<String> = repository.deleteAccount(accountId)
 
-    suspend fun jobs(): Result<Jobs> = repository.jobs()
+    suspend fun jobs(market: String): Result<Jobs> = repository.jobs(market)
 
-    suspend fun runPass(): Result<Started> = repository.runPass()
+    suspend fun runPass(market: String): Result<Started> = repository.runPass(market)
 
-    suspend fun clearStuck(): Result<List<JobRun>> = repository.clearStuck()
+    suspend fun clearStuck(market: String): Result<List<JobRun>> = repository.clearStuck(market)
 
     suspend fun catchUp(accountId: String): Result<Started> = repository.catchUp(accountId)
 
-    suspend fun refreshStrategies(): Result<List<StrategySummary>> = repository.refreshStrategies()
+    suspend fun refreshStrategies(market: String): Result<List<StrategySummary>> = repository.refreshStrategies(market)
 
-    suspend fun validate(strategyId: String): Result<Started> = repository.validate(strategyId)
+    suspend fun validate(strategyId: String, market: String): Result<Started> = repository.validate(strategyId, market)
 
-    suspend fun validation(strategyId: String): Result<ValidationStatus> = repository.validation(strategyId)
+    suspend fun validation(strategyId: String, market: String): Result<ValidationStatus> =
+        repository.validation(strategyId, market)
 
-    suspend fun setStatus(strategyId: String, backtest: String? = null, paper: String? = null): Result<StrategyDetail> =
-        repository.setStatus(strategyId, backtest, paper)
+    suspend fun setStatus(strategyId: String, market: String, backtest: String? = null, paper: String? = null): Result<StrategyDetail> =
+        repository.setStatus(strategyId, backtest, paper, market)
 }

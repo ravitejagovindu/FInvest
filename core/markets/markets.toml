@@ -1,0 +1,3 @@
+# The markets there are, in order. The first is the owner's (home) market.
+# Each name is a folder next to this file (core/markets/<name>/) with its own api.py.
+enabled = ["india"]

@@ -2,6 +2,7 @@ package com.finvest.app.util
 
 import com.finvest.app.net.Account
 import com.finvest.app.net.ClosedTrade
+import com.finvest.app.net.Currency
 import com.finvest.app.net.Position
 import com.finvest.app.net.Suggestion
 import kotlin.math.max
@@ -110,7 +111,7 @@ object Figures {
         val note: String,
     )
 
-    fun limits(account: Account, positions: List<Position>): List<Limit> {
+    fun limits(account: Account, positions: List<Position>, currency: Currency): List<Limit> {
         val value = account.value
         val risks = positions.mapNotNull { riskPct(it, value) }
         val largestRisk = risks.maxOrNull() ?: 0.0
@@ -131,7 +132,7 @@ object Figures {
                 Format.limitPct(account.riskPerTradePct),
                 ratio(largestRisk, account.riskPerTradePct),
                 if (value == null) "Largest risk on one position"
-                else "Largest on one position · at most ${Format.inr(value * account.riskPerTradePct / 100)} a trade",
+                else "Largest on one position · at most ${Format.money(value * account.riskPerTradePct / 100, currency)} a trade",
             ),
             Limit(
                 "Maximum holdings",

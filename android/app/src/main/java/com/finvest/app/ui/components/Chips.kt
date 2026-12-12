@@ -24,6 +24,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -46,12 +48,18 @@ fun StatusChip(text: String, color: Color, onChipGround: Boolean = false) {
     }
 }
 
-/** The warn information chip "Under surveillance" on a held position; ellipsizes when short of room. */
+/**
+ * The warn information chip "Under surveillance" on a held position that is on one of its market's
+ * restriction lists (restrictionLabel is the market's name for them, read out by a screen reader);
+ * ellipsizes when short of room.
+ */
 @Composable
-fun SurveillanceChip(modifier: Modifier = Modifier) {
+fun SurveillanceChip(restrictionLabel: String, modifier: Modifier = Modifier) {
     val c = FTheme.colors
+    val description = SurveillanceWords.chipDescription(restrictionLabel)
     Box(
         modifier
+            .semantics { contentDescription = description }
             .clip(FShapes.pill)
             .background(c.tint(c.warn, 0.16f))
             .padding(horizontal = 8.dp, vertical = 2.dp),
@@ -174,5 +182,14 @@ fun LimitBar(fill: Float, color: Color, modifier: Modifier = Modifier) {
     val p = grow(fill)
     Box(modifier.fillMaxWidth().height(7.dp).clip(FShapes.pill).background(c.chip)) {
         Box(Modifier.fillMaxHeight().fillMaxWidth(p.coerceIn(0f, 1f)).clip(FShapes.pill).background(color))
+    }
+}
+
+/** A small market label on an account ("India"), on the chip ground like the PAPER / LIVE badge. */
+@Composable
+fun MarketTag(label: String, onHero: Boolean = false) {
+    val c = FTheme.colors
+    Box(Modifier.clip(FShapes.xs).background(if (onHero) c.heroInk.copy(alpha = 0.14f) else c.chip).padding(horizontal = 6.dp, vertical = 3.dp)) {
+        Text(label.uppercase(), style = FType.tag.copy(fontSize = FType.tag.fontSize * 0.95f), color = if (onHero) c.heroInk2 else c.muted, maxLines = 1)
     }
 }
