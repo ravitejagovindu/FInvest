@@ -9,13 +9,11 @@ sizing, stops and limits work as for the strategy.
 import json
 import random
 
-from core.util.indicators import api as indicators
+from core.util.exits import api as exits
 from core.util.universe import api as universe_rules
 
 # How far back each stock's bars are read, in calendar days (as the strategy).
 _HISTORY_DAYS = 600
-# The exit rule whose initial stop is built here.
-_RULE = "trailing_atr_floor"
 
 
 def picker(seed, cache=None):
@@ -56,23 +54,14 @@ def eligible(as_of, market, universe, exit_settings):
     A stock counts when it has a bar on as_of, passes the universe rules, and
     the exit rule gives it a stop above 0.
     """
-    if exit_settings["rule"] != _RULE:
-        raise ValueError(f"random picks know only the {_RULE} rule")
-    params = exit_settings["params"]
     found = []
     for symbol, bars in universe_rules.eligible_stocks(
         as_of, market, universe, _HISTORY_DAYS
     ):
-        atr = indicators.atr(
-            [bar.high for bar in bars],
-            [bar.low for bar in bars],
-            [bar.close for bar in bars],
-            params["atr_period"],
-        )
-        if atr is None:
-            continue
         close = bars[-1].close
-        stop = close - max(params["atr_mult"] * atr, params["floor_pct"] / 100 * close)
-        if stop > 0:
-            found.append((symbol, close, stop))
+        stop = exits.initial_stop(
+            exit_settings["rule"], exit_settings["params"], close, bars
+        )
+        if stop is not None:
+            found.append((symbol, close, stop.price))
     return found
