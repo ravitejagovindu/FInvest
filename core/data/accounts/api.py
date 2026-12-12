@@ -6,6 +6,7 @@ The store is still imported as core.data.accounts.store.
 from .runlock import (
     LOCK_FILE,
     SCHEDULER_LOCK_FILE,
+    SETUP_LOCK_FILE,
     VALIDATION_LOCK_FILE,
     PassLock,
     is_locked,
@@ -17,6 +18,7 @@ from .runlock import (
 __all__ = [
     "LOCK_FILE",
     "SCHEDULER_LOCK_FILE",
+    "SETUP_LOCK_FILE",
     "VALIDATION_LOCK_FILE",
     "PassLock",
     "is_locked",

@@ -10,6 +10,7 @@ from core.data.market import reader as market
 
 from .reads import (
     Invalid, NotFound, Refused, connect, market_dir, market_named, own_accounts, owner_only,
+    require_set_up as _require_set_up,
 )
 
 _RUN_FIELDS = ("run_date", "started", "finished", "retries", "status", "outcome", "message")
@@ -25,15 +26,6 @@ def _now_text(the_market):
 def _folder(data_dir, the_market):
     """The market's folder in the live data folder."""
     return market_dir(data_dir, the_market.name)
-
-
-def _require_set_up(data_dir, the_market):
-    """Refused (market_not_set_up) when the market has no data folder yet."""
-    if not _folder(data_dir, the_market).is_dir():
-        raise Refused(
-            "market_not_set_up",
-            f"the market {the_market.label} has no data folder yet; set it up first",
-        )
 
 
 def _seal(data_dir, the_market):
