@@ -39,6 +39,10 @@ interface FinvestApi {
     @GET("markets")
     suspend fun markets(): List<Market>
 
+    /** Owner only: every market name that is enabled, has a source or has data. */
+    @GET("markets/setup")
+    suspend fun setupMarkets(): List<SetupName>
+
     /** Owner only: a market's setup state (its data, history, running job and last result). */
     @GET("markets/{name}/setup")
     suspend fun marketSetup(@Path("name") name: String): SetupState

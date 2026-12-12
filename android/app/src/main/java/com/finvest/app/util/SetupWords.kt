@@ -1,6 +1,8 @@
 package com.finvest.app.util
 
+import com.finvest.app.net.SetupAction
 import com.finvest.app.net.SetupJob
+import com.finvest.app.net.SetupName
 import com.finvest.app.net.SetupResult
 
 /** The Market setup page's words. Plain JVM code. */
@@ -44,6 +46,20 @@ object SetupWords {
         val time = Format.time(timestamp)
         return Format.shortDate(timestamp.take(10)) + (if (time != null) " · $time" else "")
     }
+
+    /** A known name as a chip: the name and what it has, e.g. "india · enabled · source · data". */
+    fun nameChip(item: SetupName): String =
+        (listOf(item.name) + listOfNotNull(
+            "enabled".takeIf { item.enabled },
+            "source".takeIf { item.hasSource },
+            "data".takeIf { item.hasData },
+        )).joinToString(" · ")
+
+    /** What was typed as a market name: trimmed, in lower case. */
+    fun typedName(text: String): String = text.trim().lowercase()
+
+    /** The core's words under a disabled button; null when the action is allowed. */
+    fun whyNot(action: SetupAction): String? = if (action.allowed) null else action.reason?.text
 
     /** The confirm text of Copy to backtest. */
     fun copyWarning(marketLabel: String): String =

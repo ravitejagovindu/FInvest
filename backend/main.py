@@ -1,4 +1,4 @@
-"""The backend for the Android app: 31 APIs, all data through core.service.api.
+"""The backend for the Android app: 32 APIs, all data through core.service.api.
 
 Every API except POST /register, POST /login and POST /reset-password needs
 the header Authorization: Bearer <token>; a missing or unknown token gets 401.
@@ -7,7 +7,8 @@ scripts.run_pass, in the background. POST /strategies/refresh runs
 scripts.register_strategies and waits for it; POST /strategies/{id}/validate
 starts a validation (core.backtesting.validation) in the background.
 POST /markets/{name}/setup starts one market setup script (scripts.market_setup)
-in the background; GET /markets/{name}/setup reads its state. Both are owner only.
+in the background; GET /markets/{name}/setup reads its state (any valid market name,
+enabled or not); GET /markets/setup lists the names there are. All owner only.
 The market-aware routes take ?market= (a body field on a POST); a missing one
 means the home market.
 """
@@ -201,6 +202,12 @@ class SetupBody(BaseModel):
     action: str
     from_date: Optional[str] = Field(default=None, alias="from")
     to: Optional[str] = None
+
+
+@app.get("/markets/setup")
+def market_setup_names(user: dict = Depends(current_user)):
+    """Owner only: every market name that is enabled, has a source or has data."""
+    return door.setup_markets(DATA_DIR, user)
 
 
 @app.get("/markets/{name}/setup")

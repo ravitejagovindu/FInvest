@@ -13,13 +13,15 @@ from pathlib import Path
 
 
 class Progress:
-    def __init__(self, path, action, the_market):
+    def __init__(self, path, action, name, clock):
+        """name is the market's name; clock stamps the times (the market's own, or the
+        home market's for a market with no source)."""
         self.path = None if path is None else Path(path)
-        self.market = the_market
+        self.clock = clock
         self.message = None  # the last line the script said
         self.state = {
             "action": action,
-            "market": the_market.name,
+            "market": name,
             "step": None,
             "done": 0,
             "total": 0,
@@ -35,7 +37,7 @@ class Progress:
         self._write()
 
     def _now(self):
-        return self.market.clock.now().replace(microsecond=0, tzinfo=None).isoformat()
+        return self.clock.now().replace(microsecond=0, tzinfo=None).isoformat()
 
     def _write(self):
         if self.path is None:

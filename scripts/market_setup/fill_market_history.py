@@ -4,6 +4,7 @@ python -m scripts.market_setup.fill_market_history --market <name>
     --from YYYY-MM-DD --to YYYY-MM-DD --data-dir <live folder> [--config <file>]
     [--progress <file>]
 
+Works for any market with a source (core/markets/<name>/), enabled or not.
 Takes each weekday of the range that is not a known holiday, downloads it through
 the market's feed and writes and seals it exactly as the daily ingestor does for
 one day (the same function). A day at or before the seal is skipped, so a run
@@ -163,11 +164,11 @@ def main(argv=None):
     args = parser.parse_args(argv)
     config_path = args.config or Path(loader.__file__).with_name("shared.toml")
     try:
-        the_market = markets.market(args.market)
+        the_market = markets.source(args.market)
     except ValueError as exc:
         log(f"cannot start: {exc}")
         return 2
-    progress = Progress(args.progress, "fill", the_market)
+    progress = Progress(args.progress, "fill", the_market.name, the_market.clock)
     lists = {"loaded": [], "skipped": [], "failed": []}
     try:
         code, message = _run(args, config_path, the_market, progress, lists)

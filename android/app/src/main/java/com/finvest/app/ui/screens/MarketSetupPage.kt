@@ -26,6 +26,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.finvest.app.net.ApiClient
+import com.finvest.app.net.SetupAction
+import com.finvest.app.net.SetupName
 import com.finvest.app.net.SetupRequest
 import com.finvest.app.net.SetupResult
 import com.finvest.app.net.SetupState
@@ -36,7 +38,8 @@ import com.finvest.app.ui.components.FailureCard
 import com.finvest.app.ui.components.KeyValueRow
 import com.finvest.app.ui.components.LimitBar
 import com.finvest.app.ui.components.LiveDot
-import com.finvest.app.ui.components.MarketDropdown
+import com.finvest.app.ui.components.FilterChips
+import com.finvest.app.ui.components.LabeledField
 import com.finvest.app.ui.components.PageFrame
 import com.finvest.app.ui.components.PrimaryButton
 import com.finvest.app.ui.components.SecondaryButton
@@ -62,33 +65,37 @@ fun MarketSetupPage(vm: AppViewModel, onBack: () -> Unit) {
     val me by vm.me.collectAsStateWithLifecycle()
     val data by vm.data.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
-    var chosen by rememberSaveable { mutableStateOf<String?>(null) }
-    val market = Markets.selected(data.markets, chosen)
-    var state by remember(market?.name) { mutableStateOf<SetupState?>(null) }
-    var failure by remember(market?.name) { mutableStateOf<ApiClient.Failure?>(null) }
+    // The name shown is the one last shown (home to start with); the text field holds what is being typed.
+    var shown by rememberSaveable { mutableStateOf<String?>(null) }
+    var typed by rememberSaveable { mutableStateOf<String?>(null) }
+    val name = shown ?: Markets.home(data.markets)?.name
+    var names by remember { mutableStateOf<List<SetupName>>(emptyList()) }
+    var state by remember(name) { mutableStateOf<SetupState?>(null) }
+    var failure by remember(name) { mutableStateOf<ApiClient.Failure?>(null) }
     var attempt by remember { mutableIntStateOf(0) }
     var busy by remember { mutableStateOf(false) }
-    var actionError by remember(market?.name) { mutableStateOf<String?>(null) }
-    var from by rememberSaveable(market?.name) { mutableStateOf<String?>(null) }
-    var to by rememberSaveable(market?.name) { mutableStateOf<String?>(null) }
+    var actionError by remember(name) { mutableStateOf<String?>(null) }
+    var from by rememberSaveable(name) { mutableStateOf<String?>(null) }
+    var to by rememberSaveable(name) { mutableStateOf<String?>(null) }
     var confirmCopy by remember { mutableStateOf(false) }
     val owner = me?.isOwner == true
 
-    LaunchedEffect(market?.name, attempt, owner) {
-        val name = market?.name ?: return@LaunchedEffect
+    LaunchedEffect(name, attempt, owner) {
+        val now = name ?: return@LaunchedEffect
         if (!owner) return@LaunchedEffect
-        vm.marketSetup(name)
+        vm.setupMarkets().onSuccess { names = it }
+        vm.marketSetup(now)
             .onSuccess { state = it; failure = null }
-            .onFailure { failure = ApiClient.failureOf(it) }
+            .onFailure { state = null; failure = ApiClient.failureOf(it) }
     }
 
     fun start(request: SetupRequest) {
-        val name = market?.name ?: return
+        val now = name ?: return
         if (busy) return
         busy = true
         actionError = null
         scope.launch {
-            vm.startMarketSetup(name, request)
+            vm.startMarketSetup(now, request)
                 .onFailure { actionError = ApiClient.failureOf(it).message }
             busy = false
             attempt++ // one reload to show the started job; the page does not poll
@@ -104,7 +111,12 @@ fun MarketSetupPage(vm: AppViewModel, onBack: () -> Unit) {
             Text("Only the owner can set up a market.", style = FType.label, color = c.muted)
             return@PageFrame
         }
-        MarketDropdown(data.markets, market?.name, { chosen = it })
+        LabeledField("Market name", typed ?: name.orEmpty(), { typed = it }, placeholder = "e.g. india")
+        SecondaryButton("Show this market", { shown = SetupWords.typedName(typed ?: name.orEmpty()); typed = shown; attempt++ }, Modifier.fillMaxWidth(), enabled = !busy && SetupWords.typedName(typed ?: name.orEmpty()).isNotEmpty())
+        if (names.isNotEmpty()) {
+            Text("Known markets", style = FType.label, color = c.muted)
+            FilterChips(names.map { SetupWords.nameChip(it) to (it.name == name) }, { shown = names[it].name; typed = shown })
+        }
         failure?.let { FailureCard(it.message, it.network) { attempt++ } }
         val s = state
         if (s == null) {
@@ -137,10 +149,11 @@ fun MarketSetupPage(vm: AppViewModel, onBack: () -> Unit) {
         FCard(Modifier.fillMaxWidth()) {
             Text("Create data", style = FType.value, color = c.text)
             Text(
-                if (s.setUp) "This market's data already exists." else "Makes the market's empty database, reference lists and backtest folder.",
+                "Makes the market's empty database, reference lists and backtest folder.",
                 style = FType.label.copy(fontWeight = FontWeight.Medium), color = c.muted, modifier = Modifier.padding(top = 4.dp, bottom = 12.dp),
             )
-            PrimaryButton(SetupWords.title(SetupWords.CREATE), { start(SetupRequest(SetupWords.CREATE)) }, Modifier.fillMaxWidth(), enabled = idle && !s.setUp)
+            PrimaryButton(SetupWords.title(SetupWords.CREATE), { start(SetupRequest(SetupWords.CREATE)) }, Modifier.fillMaxWidth(), enabled = idle && s.actions.create.allowed)
+            WhyNot(s.actions.create)
         }
         FCard(Modifier.fillMaxWidth()) {
             Text("Fill history", style = FType.value, color = c.text)
@@ -156,8 +169,9 @@ fun MarketSetupPage(vm: AppViewModel, onBack: () -> Unit) {
                 SetupWords.title(SetupWords.FILL),
                 { start(SetupRequest(SetupWords.FILL, from, to)) },
                 Modifier.fillMaxWidth().padding(top = 12.dp),
-                enabled = idle && s.setUp && SetupWords.datesOk(from, to),
+                enabled = idle && s.actions.fill.allowed && SetupWords.datesOk(from, to),
             )
+            WhyNot(s.actions.fill)
         }
         FCard(Modifier.fillMaxWidth()) {
             Text("Copy to backtest", style = FType.value, color = c.text)
@@ -165,14 +179,15 @@ fun MarketSetupPage(vm: AppViewModel, onBack: () -> Unit) {
                 "Copies the live price data and reference lists into the backtest folder.",
                 style = FType.label.copy(fontWeight = FontWeight.Medium), color = c.muted, modifier = Modifier.padding(top = 4.dp, bottom = 12.dp),
             )
-            SecondaryButton(SetupWords.title(SetupWords.COPY), { confirmCopy = true }, Modifier.fillMaxWidth(), enabled = idle && s.setUp)
+            SecondaryButton(SetupWords.title(SetupWords.COPY), { confirmCopy = true }, Modifier.fillMaxWidth(), enabled = idle && s.actions.copy.allowed)
+            WhyNot(s.actions.copy)
         }
 
         s.lastResult?.let { ResultCard(it) }
     }
 
     if (confirmCopy) {
-        val label = market?.label.orEmpty()
+        val label = state?.label ?: name.orEmpty()
         FSheet({ confirmCopy = false }) {
             Text("Copy to backtest?", style = FType.sectionTitle.copy(fontSize = FType.sectionTitle.fontSize * 1.25f), color = c.text)
             Text(SetupWords.copyWarning(label), style = FType.body.copy(fontSize = FType.body.fontSize * 0.93f), color = c.muted)
@@ -184,6 +199,13 @@ fun MarketSetupPage(vm: AppViewModel, onBack: () -> Unit) {
     }
 }
 
+/** The core's words under a disabled button (nothing when the action is allowed). */
+@Composable
+private fun WhyNot(action: SetupAction) {
+    val text = SetupWords.whyNot(action) ?: return
+    Text(text, style = FType.label.copy(fontWeight = FontWeight.Medium), color = FTheme.colors.muted, modifier = Modifier.padding(top = 8.dp))
+}
+
 @Composable
 private fun StateCard(s: SetupState) {
     val c = FTheme.colors
@@ -191,8 +213,10 @@ private fun StateCard(s: SetupState) {
         Column(Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) {
             Row(Modifier.fillMaxWidth().padding(top = 13.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(s.label, style = FType.sectionTitle, color = c.text, modifier = Modifier.weight(1f))
-                StatusChip(if (s.setUp) "Set up" else "Not set up", if (s.setUp) c.gain else c.warn)
+                StatusChip(if (s.dataCreated) "Data created" else "No data", if (s.dataCreated) c.gain else c.warn)
             }
+            KeyValueRow("Enabled", if (s.enabled) "Yes" else "No")
+            KeyValueRow("Market source", if (s.hasSource) "Yes" else "Missing")
             KeyValueRow(
                 "History",
                 if (s.firstDay != null && s.lastDay != null) "${Format.shortDate(s.firstDay)} to ${Format.shortDate(s.lastDay)}" else Format.DASH,

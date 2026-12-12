@@ -25,7 +25,9 @@ from .auth import (
 from .commands import create_account, delete_account
 from .jobs import catch_up_allowed, clear_stuck_run, jobs, run_pass_allowed
 from .setup import PROGRESS_FILE as SETUP_PROGRESS_FILE, setup_allowed, setup_state
-from .setup import PROGRESS_FILE as SETUP_PROGRESS_FILE, hold_setup_lock, setup_allowed, setup_state
+from .setup import (
+    PROGRESS_FILE as SETUP_PROGRESS_FILE, hold_setup_lock, setup_allowed, setup_markets, setup_state,
+)
 from .strategy_actions import set_status, validation_allowed, validation_progress
 from .reads import (
     Invalid,
