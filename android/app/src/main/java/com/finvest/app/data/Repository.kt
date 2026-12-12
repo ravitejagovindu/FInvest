@@ -16,6 +16,7 @@ import com.finvest.app.net.LoggedOut
 import com.finvest.app.net.NewAccountRequest
 import com.finvest.app.net.Performance
 import com.finvest.app.net.Position
+import com.finvest.app.net.SetupName
 import com.finvest.app.net.SetupRequest
 import com.finvest.app.net.SetupState
 import com.finvest.app.net.Started
@@ -230,6 +231,9 @@ class Repository(private val saveCurrent: suspend (String?) -> Unit) {
         }
         return result
     }
+
+    /** GET /markets/setup (owner only): the market names the setup page offers. */
+    suspend fun setupMarkets(): Result<List<SetupName>> = call { it.setupMarkets() }
 
     /** GET /markets/{name}/setup (owner only): loaded once when the page opens or Refresh is tapped. */
     suspend fun marketSetup(market: String): Result<SetupState> = call { it.marketSetup(market) }

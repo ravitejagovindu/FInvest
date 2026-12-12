@@ -406,12 +406,46 @@ data class SetupResult(
     @SerialName("message") val message: String? = null,
 )
 
-/** GET /markets/{name}/setup: whether the market is set up, its history, and the setup job. */
+/** Why a setup action is not allowed: the core's code and its words. */
+@Serializable
+data class SetupReason(
+    @SerialName("code") val code: String,
+    @SerialName("text") val text: String,
+)
+
+/** One setup action as the core decides it: allowed, or the reason it is not. */
+@Serializable
+data class SetupAction(
+    @SerialName("allowed") val allowed: Boolean,
+    @SerialName("reason") val reason: SetupReason? = null,
+)
+
+/** The three setup actions of a market. */
+@Serializable
+data class SetupActions(
+    @SerialName("create") val create: SetupAction,
+    @SerialName("fill") val fill: SetupAction,
+    @SerialName("copy") val copy: SetupAction,
+)
+
+/** GET /markets/setup (each item): a market name there is, and what it has. */
+@Serializable
+data class SetupName(
+    @SerialName("name") val name: String,
+    @SerialName("enabled") val enabled: Boolean,
+    @SerialName("has_source") val hasSource: Boolean,
+    @SerialName("has_data") val hasData: Boolean,
+)
+
+/** GET /markets/{name}/setup: what the market has, its history, the setup job, and what each action may do. */
 @Serializable
 data class SetupState(
     @SerialName("market") val market: String,
     @SerialName("label") val label: String,
-    @SerialName("set_up") val setUp: Boolean,
+    @SerialName("enabled") val enabled: Boolean,
+    @SerialName("has_source") val hasSource: Boolean,
+    @SerialName("data_created") val dataCreated: Boolean,
+    @SerialName("actions") val actions: SetupActions,
     @SerialName("first_day") val firstDay: String? = null,
     @SerialName("last_day") val lastDay: String? = null,
     @SerialName("sealed_through") val sealedThrough: String? = null,
