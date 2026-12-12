@@ -22,7 +22,7 @@ def propose(as_of, market, universe):
     """The stocks to buy on as_of, best first.
 
     market is {"db_path", "ref_dir"}; universe is {"adtv_window_days",
-    "min_adtv_cr", "min_listing_age_trading_days", "exclude_surveillance",
+    "min_adtv", "turnover_unit_size", "min_listing_age_trading_days", "exclude_surveillance",
     "surveillance"} (surveillance: the session's set of listed symbols, or
     None). Each proposal is a dict with
     symbol, rank, reference_price, stop and details (JSON text). Empty when
@@ -39,7 +39,7 @@ def propose(as_of, market, universe):
     if not seen:
         return []
     median, calm = ranking.calm_cut({name: s.sigma for name, s in seen.items()})
-    entries = (_entry(name, seen[name]) for name in calm)
+    entries = (_entry(name, seen[name], universe["turnover_unit_size"]) for name in calm)
     best = ranking.top_ranked([e for e in entries if e is not None])
     return [_proposal(rank, entry, median) for rank, entry in best]
 
@@ -58,7 +58,7 @@ def _seen(db_path, ref_dir, as_of, universe, window_start):
     return found
 
 
-def _entry(symbol, seen):
+def _entry(symbol, seen, turnover_unit_size):
     """A calm stock's numbers for ranking, or None if it does not qualify."""
     momentum = candidate.momentum(seen.closes)
     if momentum is None:
@@ -70,10 +70,11 @@ def _entry(symbol, seen):
     stop = candidate.initial_stop(close, atr)
     if stop is None:
         return None
-    adtv = universe_rules.adtv_cr(
+    adtv = universe_rules.adtv(
         [bar.close_raw for bar in seen.bars],
         [bar.volume_raw for bar in seen.bars],
         PARAMS["tie_adtv_sessions"],
+        turnover_unit_size,
     )
     return _Entry(symbol, momentum.score, adtv, close, momentum, atr, stop, seen.sigma)
 

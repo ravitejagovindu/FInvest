@@ -157,7 +157,10 @@ def main(argv=None):
         "execution": dict(cfg["execution"]),
         "stale_exit_sessions": cfg["engine"]["stale_exit_sessions"],
     }
-    universe = dict(the_market.settings["universe"])
+    universe = {
+        **the_market.settings["universe"],
+        "turnover_unit_size": the_market.turnover_unit["size"],
+    }
     failures = Failures(folder / FAILURES_FILE, the_market.clock.now)
     with closing(
         store.open_store(

@@ -50,7 +50,7 @@ _SCHEMA = {
     },
     "universe": {
         "adtv_window_days": _COUNT,
-        "min_adtv_cr": _ABOVE_ZERO,
+        "min_adtv": _ABOVE_ZERO,
         "min_listing_age_trading_days": _COUNT,
         "exclude_surveillance": _BOOL,
     },

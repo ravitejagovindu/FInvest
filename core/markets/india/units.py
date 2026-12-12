@@ -2,4 +2,5 @@
 
 CURRENCY_CODE = "INR"
 CURRENCY_SYMBOL = "₹"
-TURNOVER_UNIT = 10_000_000  # one crore
+# The unit the universe rules count turnover in: a crore is 10,000,000 rupees.
+TURNOVER_UNIT = {"name": "crore", "size": 10_000_000}

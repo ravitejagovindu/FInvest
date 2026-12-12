@@ -27,6 +27,15 @@ def _folder(data_dir, the_market):
     return market_dir(data_dir, the_market.name)
 
 
+def _require_set_up(data_dir, the_market):
+    """Refused (market_not_set_up) when the market has no data folder yet."""
+    if not _folder(data_dir, the_market).is_dir():
+        raise Refused(
+            "market_not_set_up",
+            f"the market {the_market.label} has no data folder yet; set it up first",
+        )
+
+
 def _seal(data_dir, the_market):
     return market.sealed_through(_folder(data_dir, the_market) / "market.db")
 
@@ -90,6 +99,7 @@ def jobs(data_dir, user, limit=10, market_name=None):
     """The daily job of a market (default home): running, stuck, loaded_through,
     the newest runs (shared), and the user's own accounts of that market."""
     the_market = market_named(market_name)
+    _require_set_up(data_dir, the_market)
     if not isinstance(limit, int) or isinstance(limit, bool) or limit < 1:
         raise Invalid("bad_limit", "limit must be a whole number, 1 or more")
     with connect(data_dir) as conn:
@@ -131,6 +141,7 @@ def clear_stuck_run(data_dir, user, market_name=None):
     meanwhile.
     """
     the_market = market_named(market_name)
+    _require_set_up(data_dir, the_market)
     with connect(data_dir) as conn:
         owner_only(conn, user)
         lock = accounts_api.try_lock(_folder(data_dir, the_market))
@@ -165,6 +176,7 @@ def run_pass_allowed(data_dir, user, market_name=None):
     the_market = market_named(market_name)
     with connect(data_dir) as conn:
         owner_only(conn, user)
+    _require_set_up(data_dir, the_market)
     if accounts_api.is_locked(_folder(data_dir, the_market)):
         _refuse_running()
 
@@ -183,6 +195,7 @@ def catch_up_allowed(data_dir, user, account_id):
         if account.status != "active":
             raise Refused("account_not_active", f"account {account_id} is not active")
         the_market = market_named(account.market)
+        _require_set_up(data_dir, the_market)
         if accounts_api.is_locked(_folder(data_dir, the_market)):
             _refuse_running()
         _, behind = _progress(conn, account, _success_dates(conn, the_market.name))
