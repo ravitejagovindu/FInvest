@@ -1,39 +1,25 @@
 package com.finvest.app.util
 
-import com.finvest.app.net.Costs
+import com.finvest.app.net.Market
 import java.math.BigDecimal
 
-/** The New account Costs step: the eight cost values as editable text, and back. Plain Kotlin. */
+/** The New account Costs step: a market's cost values as editable text, and back. Plain Kotlin. */
 object CostFields {
-    data class Field(val label: String, val unit: String, val percent: Boolean)
+    /** One cost to edit: its key, label, the unit shown beside the field, and whether it is a percentage. */
+    data class Field(val key: String, val label: String, val unit: String, val percent: Boolean)
 
-    /** In the order of the config's [costs] section. */
-    val FIELDS = listOf(
-        Field("Transaction tax on buys", "%", true),
-        Field("Transaction tax on sells", "%", true),
-        Field("Stamp duty on buys", "%", true),
-        Field("Exchange charge", "%", true),
-        Field("SEBI fee", "%", true),
-        Field("GST on charges", "%", true),
-        Field("Depository charge per sell", Format.RUPEE, false),
-        Field("Brokerage per order", Format.RUPEE, false),
-    )
-
-    fun values(costs: Costs): List<Double> = listOf(
-        costs.sttBuyPct,
-        costs.sttSellPct,
-        costs.stampDutyBuyPct,
-        costs.exchangeTxnPct,
-        costs.sebiFeePct,
-        costs.gstPct,
-        costs.dpChargePerSellInr,
-        costs.brokeragePerOrderInr,
-    )
+    /** The market's cost fields, in its order; money fields show the market's currency symbol. */
+    fun fields(market: Market): List<Field> = market.costFields.map {
+        val percent = it.unit == "pct"
+        Field(it.key, it.label, if (percent) "%" else market.currency.symbol, percent)
+    }
 
     /** A value as typed text, without trailing zeros or an exponent: 0.0001, 18, 15.34. */
     fun text(value: Double): String = BigDecimal(value.toString()).stripTrailingZeros().toPlainString()
 
-    fun texts(costs: Costs): List<String> = values(costs).map(::text)
+    /** The defaults as typed texts, one per field; empty for a key the defaults lack. */
+    fun texts(defaults: Map<String, Double>, fields: List<Field>): List<String> =
+        fields.map { f -> defaults[f.key]?.let(::text).orEmpty() }
 
     /** The typed value, or null when it is not a number of 0 or more (at most 100 for a percentage). */
     fun parse(text: String, field: Field): Double? {
@@ -42,14 +28,15 @@ object CostFields {
         return v
     }
 
-    /** The eight typed texts as Costs, or null when any is not valid. */
-    fun costs(texts: List<String>): Costs? {
-        if (texts.size != FIELDS.size) return null
-        val v = texts.mapIndexed { i, t -> parse(t, FIELDS[i]) ?: return null }
-        return Costs(v[0], v[1], v[2], v[3], v[4], v[5], v[6], v[7])
+    /** The typed texts as a map of cost key to value, or null when any is not valid. */
+    fun costs(texts: List<String>, fields: List<Field>): Map<String, Double>? {
+        if (texts.size != fields.size) return null
+        val result = LinkedHashMap<String, Double>()
+        fields.forEachIndexed { i, f -> result[f.key] = parse(texts[i], f) ?: return null }
+        return result
     }
 
     /** How many values differ from the defaults. */
-    fun changed(chosen: Costs, defaults: Costs): Int =
-        values(chosen).zip(values(defaults)).count { (a, b) -> a != b }
+    fun changed(chosen: Map<String, Double>, defaults: Map<String, Double>, fields: List<Field>): Int =
+        fields.count { chosen[it.key] != defaults[it.key] }
 }

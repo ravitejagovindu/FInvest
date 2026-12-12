@@ -23,13 +23,15 @@ data class Account(
     @SerialName("status") val status: String,
     /** Why the account is paused: strategy_inactive when its strategy is no longer supported (phase 13). */
     @SerialName("status_reason") val statusReason: String? = null,
+    /** The market the account trades in (its name, as in GET /markets). */
+    @SerialName("market") val market: String,
     @SerialName("start_date") val startDate: String,
     @SerialName("start_capital") val startCapital: Double,
     @SerialName("risk_per_trade_pct") val riskPerTradePct: Double,
     @SerialName("max_positions") val maxPositions: Int,
     @SerialName("max_total_risk_pct") val maxTotalRiskPct: Double,
     @SerialName("max_sector_pct") val maxSectorPct: Double,
-    @SerialName("costs") val costs: Costs? = null,
+    @SerialName("costs") val costs: Map<String, Double>? = null,
     @SerialName("strategy_ids") val strategyIds: List<String>,
     @SerialName("open_position_count") val openPositionCount: Int,
     @SerialName("closed_trade_count") val closedTradeCount: Int,
@@ -86,8 +88,8 @@ data class Position(
     @SerialName("current_stop") val currentStop: Double,
     @SerialName("stop_increment") val stopIncrement: Double?,
     @SerialName("distance_to_stop_pct") val distanceToStopPct: Double?,
-    /** True when the symbol is on an NSE surveillance list (ASM or GSM) in the latest snapshot. */
-    @SerialName("under_surveillance") val underSurveillance: Boolean = false,
+    /** True when the symbol is on one of its market's restriction lists in the latest snapshot. */
+    @SerialName("restricted") val restricted: Boolean = false,
 )
 
 /** GET /accounts/{id}/trades (each item). */
@@ -254,12 +256,12 @@ data class DataStatus(
     @SerialName("expected_through") val expectedThrough: String? = null,
 )
 
-/** One point of the performance curve: the account's equity and Nifty scaled to the start capital. */
+/** One point of the performance curve: the account's equity and its market's benchmark scaled to the start capital. */
 @Serializable
 data class CurvePoint(
     @SerialName("date") val date: String,
     @SerialName("account") val account: Double,
-    @SerialName("nifty") val nifty: Double?,
+    @SerialName("benchmark") val benchmark: Double?,
 )
 
 /** GET /accounts/{id}/performance (phase 9e). */
@@ -268,7 +270,9 @@ data class Performance(
     @SerialName("start_capital") val startCapital: Double,
     @SerialName("value") val value: Double?,
     @SerialName("return_pct") val returnPct: Double?,
-    @SerialName("nifty_return_pct") val niftyReturnPct: Double?,
+    /** The benchmark index's name, such as "Nifty 50". */
+    @SerialName("benchmark_name") val benchmarkName: String? = null,
+    @SerialName("benchmark_return_pct") val benchmarkReturnPct: Double?,
     @SerialName("curve") val curve: List<CurvePoint>,
     @SerialName("drawdown_now_pct") val drawdownNowPct: Double?,
     @SerialName("drawdown_worst_pct") val drawdownWorstPct: Double?,
@@ -277,6 +281,7 @@ data class Performance(
 /** POST /accounts body. */
 @Serializable
 data class NewAccountRequest(
+    @SerialName("market") val market: String,
     @SerialName("name") val name: String,
     @SerialName("mode") val mode: String,
     @SerialName("start_capital") val startCapital: Double,
@@ -286,7 +291,7 @@ data class NewAccountRequest(
     @SerialName("max_sector_pct") val maxSectorPct: Double,
     @SerialName("strategy_id") val strategyId: String,
     @SerialName("start_date") val startDate: String? = null,
-    @SerialName("costs") val costs: Costs? = null,
+    @SerialName("costs") val costs: Map<String, Double>? = null,
 )
 
 /** One job_runs row in GET /jobs and in POST /jobs/clear-stuck. */
@@ -337,17 +342,46 @@ data class Started(
     @SerialName("started") val started: Boolean,
 )
 
-/** An account's trading costs (the config's eight [costs] keys): GET /cost-defaults, in an account, and in POST /accounts. */
+/** A market's currency: money is shown with its symbol, grouping (indian or western) and decimals. */
 @Serializable
-data class Costs(
-    @SerialName("stt_buy_pct") val sttBuyPct: Double,
-    @SerialName("stt_sell_pct") val sttSellPct: Double,
-    @SerialName("stamp_duty_buy_pct") val stampDutyBuyPct: Double,
-    @SerialName("exchange_txn_pct") val exchangeTxnPct: Double,
-    @SerialName("sebi_fee_pct") val sebiFeePct: Double,
-    @SerialName("gst_pct") val gstPct: Double,
-    @SerialName("dp_charge_per_sell_inr") val dpChargePerSellInr: Double,
-    @SerialName("brokerage_per_order_inr") val brokeragePerOrderInr: Double,
+data class Currency(
+    @SerialName("code") val code: String,
+    @SerialName("symbol") val symbol: String,
+    @SerialName("grouping") val grouping: String,
+    @SerialName("decimals") val decimals: Int,
+) {
+    val indian: Boolean get() = grouping == "indian"
+}
+
+@Serializable
+data class MarketBenchmark(
+    @SerialName("name") val name: String,
+)
+
+/** One cost an account of the market has: its key, its label, and its unit (pct, or money in the market's currency). */
+@Serializable
+data class CostField(
+    @SerialName("key") val key: String,
+    @SerialName("label") val label: String,
+    @SerialName("unit") val unit: String,
+)
+
+/** GET /markets (each item), in the config's order; the first is the home market. */
+@Serializable
+data class Market(
+    @SerialName("name") val name: String,
+    @SerialName("label") val label: String,
+    @SerialName("currency") val currency: Currency,
+    @SerialName("benchmark") val benchmark: MarketBenchmark,
+    @SerialName("cost_fields") val costFields: List<CostField>,
+    @SerialName("restriction_label") val restrictionLabel: String,
+    @SerialName("has_lists") val hasLists: Boolean,
+)
+
+/** The body of POST /jobs/run and POST /jobs/clear-stuck. */
+@Serializable
+data class MarketRequest(
+    @SerialName("market") val market: String,
 )
 
 /** The signed-in user: GET /me, and in the sign-in answers. role is owner or user. */
@@ -449,6 +483,7 @@ data class ValidationStatus(
 data class StatusRequest(
     @SerialName("backtest") val backtest: String? = null,
     @SerialName("paper") val paper: String? = null,
+    @SerialName("market") val market: String? = null,
 )
 
 /** Every error the backend sends: {"code", "message"}. */

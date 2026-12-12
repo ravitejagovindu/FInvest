@@ -9,7 +9,8 @@ import retrofit2.http.Query
 
 /**
  * The backend's APIs: the 11 of phase 9b, the daily job and catch-up of phase 9d, performance (9e),
- * sign-in with the cost defaults (phase 12), and the strategy actions (phase 13). Every API except
+ * sign-in with the cost defaults (phase 12), the strategy actions (phase 13), and the markets (phase 17).
+ * The market-aware ones take the market's name (a missing one is the home market). Every API except
  * register, login and reset-password needs the bearer token, which the client adds.
  */
 interface FinvestApi {
@@ -35,8 +36,11 @@ interface FinvestApi {
     @POST("users/{username}/reset")
     suspend fun resetUser(@Path("username") username: String): UserReset
 
+    @GET("markets")
+    suspend fun markets(): List<Market>
+
     @GET("cost-defaults")
-    suspend fun costDefaults(): Costs
+    suspend fun costDefaults(@Query("market") market: String? = null): Map<String, Double>
 
     @GET("accounts")
     suspend fun accounts(): List<Account>
@@ -60,10 +64,10 @@ interface FinvestApi {
     suspend fun suggestions(@Path("id") accountId: String): List<Suggestion>
 
     @GET("strategies")
-    suspend fun strategies(): List<StrategySummary>
+    suspend fun strategies(@Query("market") market: String? = null): List<StrategySummary>
 
     @GET("strategies/{id}")
-    suspend fun strategy(@Path("id") strategyId: String): StrategyDetail
+    suspend fun strategy(@Path("id") strategyId: String, @Query("market") market: String? = null): StrategyDetail
 
     /** Runs the register step on the server, then returns the strategies as GET /strategies. */
     @POST("strategies/refresh")
@@ -71,18 +75,18 @@ interface FinvestApi {
 
     /** Owner only: starts a backtest and validation in the background (202). */
     @POST("strategies/{id}/validate")
-    suspend fun validate(@Path("id") strategyId: String): Started
+    suspend fun validate(@Path("id") strategyId: String, @Query("market") market: String? = null): Started
 
     /** Owner only: the validation's progress. */
     @GET("strategies/{id}/validation")
-    suspend fun validation(@Path("id") strategyId: String): ValidationStatus
+    suspend fun validation(@Path("id") strategyId: String, @Query("market") market: String? = null): ValidationStatus
 
     /** Owner only: sets the backtest and/or paper status; returns the strategy. */
     @POST("strategies/{id}/status")
     suspend fun setStatus(@Path("id") strategyId: String, @Body body: StatusRequest): StrategyDetail
 
     @GET("status")
-    suspend fun status(): DataStatus
+    suspend fun status(@Query("market") market: String? = null): DataStatus
 
     @POST("accounts")
     suspend fun createAccount(@Body body: NewAccountRequest): Account
@@ -92,14 +96,14 @@ interface FinvestApi {
     suspend fun deleteAccount(@Path("id") accountId: String): String
 
     @GET("jobs")
-    suspend fun jobs(): Jobs
+    suspend fun jobs(@Query("market") market: String? = null): Jobs
 
     @POST("jobs/run")
-    suspend fun runPass(): Started
+    suspend fun runPass(@Body body: MarketRequest): Started
 
     /** The rows it changed, with their new status. */
     @POST("jobs/clear-stuck")
-    suspend fun clearStuck(): List<JobRun>
+    suspend fun clearStuck(@Body body: MarketRequest): List<JobRun>
 
     @POST("accounts/{id}/catch-up")
     suspend fun catchUp(@Path("id") accountId: String): Started

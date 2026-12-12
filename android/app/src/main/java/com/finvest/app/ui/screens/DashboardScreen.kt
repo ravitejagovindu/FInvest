@@ -48,6 +48,7 @@ import com.finvest.app.ui.theme.FType
 import com.finvest.app.ui.theme.Tokens
 import com.finvest.app.util.Figures
 import com.finvest.app.util.Format
+import com.finvest.app.util.Markets
 import com.finvest.app.util.StrategyWords
 import java.time.LocalDate
 import java.time.ZoneId
@@ -57,6 +58,8 @@ import java.time.ZoneId
 fun DashboardScreen(data: AppData, vm: AppViewModel, onPositions: (Int) -> Unit) {
     val c = FTheme.colors
     val account = data.account
+    val cur = data.currency
+    val benchmark = data.market?.benchmark?.name
     val today = Format.longDate(LocalDate.now(ZoneId.of("Asia/Kolkata")))
     val latest = data.values.lastOrNull()?.date ?: account?.latestDaily?.date
     TabBody(refreshing = data.loading, onRefresh = vm::refresh) {
@@ -81,7 +84,7 @@ fun DashboardScreen(data: AppData, vm: AppViewModel, onPositions: (Int) -> Unit)
                 LiveDot(c.gain)
                 Text("ACCOUNT VALUE", style = FType.overline, color = c.heroInk2)
             }
-            FoilText(Format.inr(account.value ?: account.startCapital), FType.heroNumber.copy(fontSize = FType.heroNumber.fontSize * 0.95f), Modifier.padding(top = 10.dp))
+            FoilText(Format.money(account.value ?: account.startCapital, cur), FType.heroNumber.copy(fontSize = FType.heroNumber.fontSize * 0.95f), Modifier.padding(top = 10.dp))
             Row(Modifier.padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 account.gainPct?.let {
                     Text("${Format.pct(it)} since start", style = pillStyle(), color = c.accentInk, modifier = Modifier.goldPill().padding(horizontal = 12.dp, vertical = 6.dp))
@@ -90,21 +93,21 @@ fun DashboardScreen(data: AppData, vm: AppViewModel, onPositions: (Int) -> Unit)
                     Text("${Format.weekday(latest)} ${Format.pct(it)}", style = pillStyle(), color = c.heroInk, modifier = Modifier.pill(c.heroInk.copy(alpha = 0.12f)).padding(horizontal = 12.dp, vertical = 6.dp))
                 }
             }
-            perf?.niftyReturnPct?.let {
-                Text("Nifty ${Format.pct(it)}", style = pillStyle(), color = c.heroInk2, modifier = Modifier.padding(top = 8.dp, start = 2.dp))
+            perf?.benchmarkReturnPct?.let {
+                Text("${Markets.shortBenchmark(perf?.benchmarkName ?: benchmark.orEmpty())} ${Format.pct(it)}", style = pillStyle(), color = c.heroInk2, modifier = Modifier.padding(top = 8.dp, start = 2.dp))
             }
             val curve = perf?.curve.orEmpty()
             if (curve.size > 2) {
-                val nifty = curve.map { it.nifty }
-                ValueChart(curve.map { it.account }, Modifier.padding(top = 14.dp), nifty, c.heroInk2)
-                if (nifty.count { it != null } >= 2) ChartLegend()
+                val benchmarkCurve = curve.map { it.benchmark }
+                ValueChart(curve.map { it.account }, Modifier.padding(top = 14.dp), benchmarkCurve, c.heroInk2)
+                if (benchmarkCurve.count { it != null } >= 2) ChartLegend(perf?.benchmarkName ?: benchmark.orEmpty())
             } else if (data.values.size > 2) {
                 ValueChart(data.values.map { it.equity }, Modifier.padding(top = 14.dp))
             }
             Box(Modifier.fillMaxWidth().padding(top = 18.dp).height(1.dp).background(c.heroInk.copy(alpha = 0.16f)))
             Row(Modifier.fillMaxWidth().padding(top = 14.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                HeroStat("Cash", Format.inr(account.cash ?: account.startCapital), Modifier.weight(1f))
-                HeroStat("Invested", Format.inr(account.invested ?: 0.0), Modifier.weight(1f))
+                HeroStat("Cash", Format.money(account.cash ?: account.startCapital, cur), Modifier.weight(1f))
+                HeroStat("Invested", Format.money(account.invested ?: 0.0, cur), Modifier.weight(1f))
             }
         }
 
@@ -122,9 +125,9 @@ fun DashboardScreen(data: AppData, vm: AppViewModel, onPositions: (Int) -> Unit)
 @Composable
 private fun pillStyle() = FType.label.copy(fontSize = FType.label.fontSize * 1.04f, fontWeight = FontWeight.Bold)
 
-/** The chart's legend: a solid accent swatch for the account, a dashed muted one for Nifty 50. */
+/** The chart's legend: a solid accent swatch for the account, a dashed muted one for the market's benchmark. */
 @Composable
-private fun ChartLegend() {
+private fun ChartLegend(benchmarkName: String) {
     val c = FTheme.colors
     Row(Modifier.padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         Canvas(Modifier.width(16.dp).height(8.dp)) {
@@ -137,7 +140,7 @@ private fun ChartLegend() {
                 pathEffect = PathEffect.dashPathEffect(floatArrayOf(4.dp.toPx(), 3.dp.toPx())),
             )
         }
-        Text("Nifty 50", style = FType.label.copy(fontWeight = FontWeight.Medium), color = c.heroInk2)
+        Text(benchmarkName, style = FType.label.copy(fontWeight = FontWeight.Medium), color = c.heroInk2)
     }
 }
 
@@ -168,6 +171,7 @@ fun HeroStat(label: String, value: String, modifier: Modifier = Modifier) {
 private fun PortfolioCard(data: AppData, onPositions: (Int) -> Unit) {
     val c = FTheme.colors
     val account = data.account ?: return
+    val cur = data.currency
     val open = Figures.openSummary(data.positions)
     val closed = Figures.closedSummary(data.trades)
     val total = account.value
@@ -182,15 +186,15 @@ private fun PortfolioCard(data: AppData, onPositions: (Int) -> Unit) {
                 Text("No open positions yet.", style = FType.label.copy(fontWeight = FontWeight.Medium), color = c.muted)
             } else {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Text(Format.signedInr(open.pnl), style = FType.cardNumber.copy(fontSize = FType.cardNumber.fontSize * 0.93f), color = if (open.pnl >= 0) c.gain else c.loss, modifier = Modifier.weight(1f))
+                    Text(Format.signedMoney(open.pnl, cur), style = FType.cardNumber.copy(fontSize = FType.cardNumber.fontSize * 0.93f), color = if (open.pnl >= 0) c.gain else c.loss, modifier = Modifier.weight(1f))
                     open.pnlPct?.let { PnlPill(it) }
                 }
                 if (total != null && total > 0) {
                     AllocationBar(data.positions.map { (Figures.valueNow(it) / total).toFloat() })
                 }
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    SmallStat("Value now", Format.inr(open.valueNow), Modifier.weight(1f))
-                    SmallStat("If stops hit", Format.inr(open.valueIfStopsHit), Modifier.weight(1f))
+                    SmallStat("Value now", Format.money(open.valueNow, cur), Modifier.weight(1f))
+                    SmallStat("If stops hit", Format.money(open.valueIfStopsHit, cur), Modifier.weight(1f))
                     SmallStat("Risk", account.riskUsedPct?.let(Format::plainPct) ?: Format.DASH, Modifier.weight(1f))
                 }
             }
@@ -208,7 +212,7 @@ private fun PortfolioCard(data: AppData, onPositions: (Int) -> Unit) {
                     Text("No closed trades yet.", style = FType.label.copy(fontWeight = FontWeight.Medium), color = c.muted)
                 } else {
                     Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Text(Format.signedInr(closed.net), style = FType.cardNumber.copy(fontSize = 22.sp), color = if (closed.net >= 0) c.gain else c.loss)
+                        Text(Format.signedMoney(closed.net, cur), style = FType.cardNumber.copy(fontSize = 22.sp), color = if (closed.net >= 0) c.gain else c.loss)
                         Text(
                             "${closed.wins} ${if (closed.wins == 1) "win" else "wins"} · ${closed.losses} ${if (closed.losses == 1) "loss" else "losses"}",
                             style = FType.label, color = c.muted, modifier = Modifier.padding(bottom = 3.dp),

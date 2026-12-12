@@ -45,7 +45,7 @@ fun ProfileScreen(vm: AppViewModel, nav: NavHostController) {
     val data by vm.data.collectAsStateWithLifecycle()
     val settings by vm.settings.collectAsStateWithLifecycle()
     val me by vm.me.collectAsStateWithLifecycle()
-    val jobs = rememberJobs(vm, data.accounts to data.status)
+    val jobs = rememberJobs(vm, data.market?.name, data.accounts to data.status)
     PageFrame("Profile", onBack = { nav.popBackStack() }) {
         HeroCard(Modifier.fillMaxWidth()) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {

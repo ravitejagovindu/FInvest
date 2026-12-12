@@ -1,5 +1,6 @@
 package com.finvest.app.util
 
+import com.finvest.app.net.Currency
 import com.finvest.app.net.ValidationBaseline
 import com.finvest.app.net.ValidationGate
 import com.finvest.app.net.Validation
@@ -46,30 +47,30 @@ object ValidationWords {
     fun baselineNotRun(validation: Validation): Boolean =
         overridden(validation) && validation.figures?.gates.orEmpty().none { it.gate == "random_baseline" }
 
-    /** The gate's name in plain words. */
-    fun gateName(gate: String): String = when (gate) {
+    /** The gate's name in plain words; benchmark is the market's benchmark name as written in a sentence ("Nifty"). */
+    fun gateName(gate: String, benchmark: String): String = when (gate) {
         "enough_trades" -> "Enough trades"
         "expectancy" -> "Expectancy"
         "profit_factor" -> "Profit factor"
         "max_drawdown" -> "Max drawdown"
-        "alpha" -> "Beat Nifty"
+        "alpha" -> "Beat $benchmark"
         "random_baseline" -> "Random baseline"
         else -> Format.words(gate)
     }
 
     /** "<figure> · <mark>": "25 · needs 30", "1.62 · at least 1.3", "beat 93 of 100 · needs 90". */
-    fun gateLine(g: ValidationGate, baseline: ValidationBaseline?): String {
+    fun gateLine(g: ValidationGate, baseline: ValidationBaseline?, currency: Currency, benchmark: String): String {
         val f = g.figure
         return when (g.gate) {
             "enough_trades" -> "${whole(f ?: 0.0)} · needs ${whole(g.mark)}"
             "expectancy" ->
-                "${if (f == null) "no trades" else Format.signedInr(f) + " a trade"} · above ${Format.inr(g.mark)}"
+                "${if (f == null) "no trades" else Format.signedMoney(f, currency) + " a trade"} · above ${Format.money(g.mark, currency)}"
             "profit_factor" ->
                 "${if (f == null) "no losing trade" else Format.ratio(f)} · at least ${Format.number(g.mark)}"
             "max_drawdown" ->
                 "${if (f == null) Format.DASH else Format.plainPct(f)} · no worse than ${Format.limitPct(g.mark)}"
             "alpha" ->
-                "${if (f == null) "no Nifty figure" else Format.pct(f) + " vs Nifty"} · above ${Format.limitPct(g.mark)}"
+                "${if (f == null) "no $benchmark figure" else Format.pct(f) + " vs $benchmark"} · above ${Format.limitPct(g.mark)}"
             "random_baseline" -> {
                 val runs = baseline?.runs ?: 0
                 if (baseline == null || runs == 0) {
@@ -105,14 +106,14 @@ object ValidationWords {
         reason?.trim()?.takeIf { it.isNotEmpty() }?.replaceFirstChar { it.uppercaseChar() }
 
     /** The in-sample figures in one line, for reference. */
-    fun inSample(figures: Map<String, Double?>?): String {
+    fun inSample(figures: Map<String, Double?>?, currency: Currency, benchmark: String): String {
         if (figures.isNullOrEmpty()) return "In sample, for reference: none"
         val parts = mutableListOf<String>()
         figures["enough_trades"]?.let { parts += "${whole(it)} ${if (whole(it) == "1") "trade" else "trades"}" }
-        if ("expectancy" in figures) parts += (figures["expectancy"]?.let { Format.signedInr(it) + " a trade" } ?: "no trades")
+        if ("expectancy" in figures) parts += (figures["expectancy"]?.let { Format.signedMoney(it, currency) + " a trade" } ?: "no trades")
         if ("profit_factor" in figures) parts += "profit factor " + (figures["profit_factor"]?.let { Format.ratio(it) } ?: "with no losing trade")
         figures["max_drawdown"]?.let { parts += "max drawdown " + Format.plainPct(it) }
-        if ("alpha" in figures) parts += (figures["alpha"]?.let { Format.pct(it) + " vs Nifty" } ?: "no Nifty figure")
+        if ("alpha" in figures) parts += (figures["alpha"]?.let { Format.pct(it) + " vs $benchmark" } ?: "no $benchmark figure")
         return "In sample, for reference: " + parts.joinToString(" · ")
     }
 

@@ -16,6 +16,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -33,6 +34,7 @@ import com.finvest.app.ui.components.FCard
 import com.finvest.app.ui.components.FSheet
 import com.finvest.app.ui.components.FailureCard
 import com.finvest.app.ui.components.LiveDot
+import com.finvest.app.ui.components.MarketDropdown
 import com.finvest.app.ui.components.PageFrame
 import com.finvest.app.ui.components.PrimaryButton
 import com.finvest.app.ui.components.SecondaryButton
@@ -43,6 +45,7 @@ import com.finvest.app.ui.theme.FColors
 import com.finvest.app.ui.theme.FTheme
 import com.finvest.app.ui.theme.FType
 import com.finvest.app.util.Format
+import com.finvest.app.util.Markets
 import com.finvest.app.util.StrategyWords
 import com.finvest.app.util.SurveillanceWords
 import com.finvest.app.util.SyncWords
@@ -54,6 +57,8 @@ import kotlinx.coroutines.launch
 /** GET /jobs for a page, the starts (Sync now, Catch up, Fix stuck sync), and refreshing until a pass ends. */
 @Stable
 class JobsHolder(private val vm: AppViewModel, private val scope: CoroutineScope) {
+    /** The market whose job is read and started; null until a market is known (nothing loads before that). */
+    var market by mutableStateOf<String?>(null)
     var jobs by mutableStateOf<Jobs?>(null)
         private set
     var failure by mutableStateOf<ApiClient.Failure?>(null)
@@ -71,11 +76,22 @@ class JobsHolder(private val vm: AppViewModel, private val scope: CoroutineScope
         private set
     private var watcher: Job? = null
 
+    /** Forget what was loaded (another market was chosen). */
+    fun forget() {
+        watcher?.cancel()
+        watching = false
+        jobs = null
+        failure = null
+        actionError = null
+        cleared = null
+    }
+
     /** A pass runs, or one was just started and has not ended yet. */
     val running: Boolean get() = watching || jobs?.running == true
 
     suspend fun load(): Jobs? {
-        val result = vm.jobs()
+        val market = market ?: return null
+        val result = vm.jobs(market)
         result.onSuccess { jobs = it; failure = null }
             .onFailure { failure = ApiClient.failureOf(it) }
         return result.getOrNull()
@@ -101,12 +117,13 @@ class JobsHolder(private val vm: AppViewModel, private val scope: CoroutineScope
 
     /** POST /jobs/clear-stuck; the page then shows which status each row got. */
     fun clearStuck(onDone: () -> Unit) {
-        if (busy) return
+        val market = market
+        if (busy || market == null) return
         busy = true
         actionError = null
         cleared = null
         scope.launch {
-            vm.clearStuck()
+            vm.clearStuck(market)
                 .onSuccess { cleared = it; vm.refresh() }
                 .onFailure { actionError = ApiClient.failureOf(it).message }
             load()
@@ -138,10 +155,15 @@ class JobsHolder(private val vm: AppViewModel, private val scope: CoroutineScope
 }
 
 @Composable
-fun rememberJobs(vm: AppViewModel, key: Any? = Unit): JobsHolder {
+fun rememberJobs(vm: AppViewModel, market: String?, key: Any? = Unit): JobsHolder {
     val scope = rememberCoroutineScope()
     val holder = remember { JobsHolder(vm, scope) }
-    LaunchedEffect(key) { holder.load() }
+    if (holder.market != market) {
+        // another market: forget the old market's job until the new one loads
+        holder.market = market
+        holder.forget()
+    }
+    LaunchedEffect(market, key) { holder.load() }
     return holder
 }
 
@@ -160,9 +182,12 @@ fun kindColor(c: FColors, kind: SyncWords.Kind): Color = when (kind) {
 @Composable
 fun MarketSyncPage(vm: AppViewModel, onBack: () -> Unit) {
     val c = FTheme.colors
-    val h = rememberJobs(vm)
     val me by vm.me.collectAsStateWithLifecycle()
     val data by vm.data.collectAsStateWithLifecycle()
+    // The dropdown starts on the home market (India); the list comes from GET /markets.
+    var chosen by rememberSaveable { mutableStateOf<String?>(null) }
+    val market = Markets.selected(data.markets, chosen)
+    val h = rememberJobs(vm, market?.name)
     var confirming by remember { mutableStateOf(false) }
     val jobs = h.jobs
     val running = h.running
@@ -173,11 +198,12 @@ fun MarketSyncPage(vm: AppViewModel, onBack: () -> Unit) {
                 if (jobs.stuck && !running) {
                     SecondaryButton("Fix stuck sync", { confirming = true }, enabled = !h.busy)
                 }
-                PrimaryButton("Sync now", { h.start { vm.runPass() } }, enabled = !running && !h.busy)
+                PrimaryButton("Sync now", { market?.let { m -> h.start { vm.runPass(m.name) } } }, enabled = !running && !h.busy)
             }
         }
     }
     PageFrame("Market sync", onBack, footer = footer) {
+        MarketDropdown(data.markets, market?.name, { chosen = it })
         h.failure?.let { FailureCard(it.message, it.network) { h.reload() } }
         if (jobs == null) {
             if (h.failure == null) Text("Loading the market sync…", style = FType.label, color = c.muted)
@@ -197,7 +223,7 @@ fun MarketSyncPage(vm: AppViewModel, onBack: () -> Unit) {
                 }
                 StatusChip(SyncWords.word(kind), color)
             }
-            SurveillanceWords.warning(jobs)?.let {
+            SurveillanceWords.warning(jobs, market)?.let {
                 Text(
                     it,
                     style = FType.label.copy(fontWeight = FontWeight.Bold), color = c.warn,
