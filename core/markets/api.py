@@ -167,3 +167,56 @@ def market(name):
         return _MARKETS[name]
     except (KeyError, TypeError):
         raise ValueError(f"unknown market {name}") from None
+
+
+# Round 5b: a market can be set up by typing its name, before it is enabled.
+# A typed name: a lower case letter first, then lower case letters, digits or _,
+# 2 to 31 characters. A name Windows keeps for devices cannot be a folder.
+_TYPED = re.compile(r"[a-z][a-z0-9_]{1,30}")
+_DEVICES = frozenset({"con", "prn", "aux", "nul"}
+                     | {f"com{n}" for n in range(1, 10)} | {f"lpt{n}" for n in range(1, 10)})
+_ROOT = Path(__file__).parent
+
+
+def valid_name(name):
+    """Whether name can be typed as a market name."""
+    return isinstance(name, str) and _TYPED.fullmatch(name) is not None and name not in _DEVICES
+
+
+def _own_folder(name):
+    return valid_name(name) and (_ROOT / name / "api.py").is_file()
+
+
+def sources():
+    """The names whose folder (core/markets/<name>/) meets the contract, enabled
+    or not, in alphabetical order. A folder that fails the contract is left out;
+    that is an error only for an enabled market (see load)."""
+    importlib.invalidate_caches()
+    found = []
+    for entry in sorted(_ROOT.iterdir()):
+        if entry.is_dir() and _own_folder(entry.name):
+            try:
+                _build(entry.name, __package__)
+            except Exception:
+                continue
+            found.append(entry.name)
+    return tuple(found)
+
+
+def has_source(name):
+    """Whether name is a market with a source (see sources)."""
+    return name in _MARKETS or name in sources()
+
+
+def source(name):
+    """The market's pieces, read-only, whether it is enabled or not (the market
+    must have a source). A name with none raises ValueError."""
+    if isinstance(name, str) and name in _MARKETS:
+        return _MARKETS[name]
+    if not _own_folder(name):
+        raise ValueError(f"market {name} has no source")
+    importlib.invalidate_caches()
+    try:
+        return _build(name, __package__)
+    except Exception as error:
+        raise ValueError(f"market {name} has no source: {error}") from error

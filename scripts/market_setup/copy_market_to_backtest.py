@@ -3,14 +3,15 @@
 python -m scripts.market_setup.copy_market_to_backtest --market <name>
     --data-dir <live folder> --backtest-dir <backtest folder> [--progress <file>]
 
-Copies <live folder>/<market folder>/market.db (through SQLite's backup, into a
+Works for any market with data (a live market.db), enabled or not, with or
+without a source. Copies <live folder>/<name>/market.db (through SQLite's backup, into a
 file of another name that is moved into place when whole, so the copy is never
-half-written) and the reference folder into <backtest folder>/<market folder>.
+half-written) and the reference folder into <backtest folder>/<name>.
 Never touches the backtest accounts file or its runs folder. Holds the market's
 pass lock while it copies. With --progress <file> it keeps a small JSON of its
 steps (see progress.py).
 
-Exit codes: 0 copied, 1 the copy failed, 2 cannot start (unknown market, no live
+Exit codes: 0 copied, 1 the copy failed, 2 cannot start (not a valid market name, no live
 market database), 7 the pass lock is held.
 """
 
@@ -73,14 +74,17 @@ def main(argv=None):
     parser.add_argument("--backtest-dir", required=True, help="the backtest data folder")
     parser.add_argument("--progress", help="a file to keep a small JSON of the progress in")
     args = parser.parse_args(argv)
-    try:
-        the_market = markets.market(args.market)
-    except ValueError as exc:
-        log(f"cannot start: {exc}")
+    name = args.market
+    if not markets.valid_name(name):
+        log(f"cannot start: {name!r} is not a market name")
         return 2
-    progress = Progress(args.progress, "copy", the_market)
     try:
-        code = _run(args, the_market, progress)
+        clock = markets.source(name).clock
+    except ValueError:  # no source: the home market's clock stamps the progress
+        clock = markets.market(markets.HOME).clock
+    progress = Progress(args.progress, "copy", name, clock)
+    try:
+        code = _run(args, name, progress)
     except Exception as exc:
         progress.finish(1, message=f"{type(exc).__name__}: {exc}")
         raise
@@ -88,10 +92,10 @@ def main(argv=None):
     return code
 
 
-def _run(args, the_market, progress):
+def _run(args, name, progress):
     log = progress.say
-    live = Path(args.data_dir) / the_market.folder
-    backtest = Path(args.backtest_dir) / the_market.folder
+    live = Path(args.data_dir) / name
+    backtest = Path(args.backtest_dir) / name
     if not (live / "market.db").is_file():
         log(f"cannot start: there is no market database at {live / 'market.db'}")
         return 2
@@ -103,7 +107,7 @@ def _run(args, the_market, progress):
         return 2
     lock = accounts_api.try_lock(live)
     if lock is None:
-        log(f"a pass of {the_market.name} is running (its pass lock is held)")
+        log(f"a pass of {name} is running (its pass lock is held)")
         return 7
     with lock:
         try:
@@ -116,7 +120,7 @@ def _run(args, the_market, progress):
         except (OSError, sqlite3.Error, shutil.Error) as exc:
             log(f"the copy failed: {exc}")
             return 1
-    log(f"{the_market.name}: copied market.db and reference to {backtest}")
+    log(f"{name}: copied market.db and reference to {backtest}")
     return 0
 
 
