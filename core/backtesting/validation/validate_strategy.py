@@ -41,7 +41,7 @@ class CannotStart(Exception):
 
 
 def validate_strategy(strategy_id, backtest_dir, live_dir, runs=None, config_path=None,
-                      market_name="india"):
+                      market_name=markets.HOME):
     """Validate a strategy in a market and write the result to its row for that
     market in the live file.
 

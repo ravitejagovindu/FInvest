@@ -54,7 +54,7 @@ def main(argv=None):
     config_path = args.config or Path(loader.__file__).with_name("shared.toml")
 
     def config_costs():
-        return dict(markets.market("india").settings["costs"])
+        return dict(markets.market(markets.HOME).settings["costs"])
 
     try:
         described = registry.registry()

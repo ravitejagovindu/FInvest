@@ -3,7 +3,7 @@
 python -m scripts.surveillance_updater --data-dir <live folder> [--market <name>]
     [--config <file>]
 
-The market (default india) gives its lists (for India ASM_LT, ASM_ST and GSM),
+The market (default: the home market) gives its lists (for India ASM_LT, ASM_ST and GSM),
 the feeds that read them, its clock and its folder. A market with no lists is
 left alone (exit 0).
 
@@ -143,7 +143,7 @@ def update(fetcher, conn, the_market):
 def main(argv=None):
     parser = argparse.ArgumentParser(prog="python -m scripts.surveillance_updater")
     parser.add_argument("--data-dir", required=True)
-    parser.add_argument("--market", default="india")
+    parser.add_argument("--market", default=markets.HOME)
     parser.add_argument("--config")
     try:
         args = parser.parse_args(argv)

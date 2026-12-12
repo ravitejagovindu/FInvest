@@ -3,7 +3,7 @@
 python -m scripts.calendar_updater --data-dir <live folder> [--market <name>]
     [--config <file>]
 
-The market (default india) gives its holiday feed, its clock and its folder
+The market (default: the home market) gives its holiday feed, its clock and its folder
 (<live folder>/<market folder>/market.db).
 
 Exit codes: 0 updated, 1 the feed failed or was refused, 2 cannot start (bad
@@ -110,7 +110,7 @@ def update_special_days():
 def main(argv=None):
     parser = argparse.ArgumentParser(prog="python -m scripts.calendar_updater")
     parser.add_argument("--data-dir", required=True)
-    parser.add_argument("--market", default="india")
+    parser.add_argument("--market", default=markets.HOME)
     parser.add_argument("--config")
     try:
         args = parser.parse_args(argv)

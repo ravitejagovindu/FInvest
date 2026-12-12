@@ -54,7 +54,7 @@ def run_backtest(
     picker=None,
     in_memory=False,
     market_loaded=False,
-    market_name="india",
+    market_name=markets.HOME,
 ):
     """Run the sessions from start to end and write the results under
     <data_dir>/<market folder>/runs/name.

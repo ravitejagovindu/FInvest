@@ -43,6 +43,8 @@ RESTRICTED_SERIES = _restricted.SERIES
 SURVEILLANCE_LISTS = _surveillance.LISTS
 RESTRICTION_LABEL = "ASM/GSM"
 
+TIME_ZONE = clock.ZONE_NAME
+
 CURRENCY = MappingProxyType(
     {
         "code": _units.CURRENCY_CODE,

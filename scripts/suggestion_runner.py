@@ -3,7 +3,7 @@
 python -m scripts.suggestion_runner --data-dir <live folder> [--market <name>]
                                     [--config <file>] [--account <id>]
 
-The only writer of account data. It works for one market (default india): that
+The only writer of account data. It works for one market (default: the home market): that
 market's folder, its job_runs rows and its accounts. For each session an
 account has not done, it runs the strategies' proposals once, then each
 account's Engine day, in the same order as the backtest runner. It only reads
@@ -124,7 +124,7 @@ class Failures:
 def main(argv=None):
     parser = argparse.ArgumentParser(prog="python -m scripts.suggestion_runner")
     parser.add_argument("--data-dir", required=True)
-    parser.add_argument("--market", default="india")
+    parser.add_argument("--market", default=markets.HOME)
     parser.add_argument("--config")
     parser.add_argument("--account")
     args = parser.parse_args(argv)

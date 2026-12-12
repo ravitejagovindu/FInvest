@@ -3,7 +3,7 @@
 python -m scripts.daily_ingestor --data-dir <live folder> [--market <name>]
     [--config <file>] [--date YYYY-MM-DD]
 
-The market (default india) is asked for its clock, its feeds and its folder
+The market (default: the home market) is asked for its clock, its feeds and its folder
 (<live folder>/<market folder>/market.db). The only writer of the market
 database. Each day it loads is one job_runs row (carrying the market),
 which it closes itself: SUCCESS when the day is loaded, FAILED when it fails. Exit codes: 0 done or
@@ -273,7 +273,7 @@ def due_dates(sealed, today, clock, today_from):
 def main(argv=None):
     parser = argparse.ArgumentParser(prog="python -m scripts.daily_ingestor")
     parser.add_argument("--data-dir", required=True)
-    parser.add_argument("--market", default="india")
+    parser.add_argument("--market", default=markets.HOME)
     parser.add_argument("--config")
     parser.add_argument("--date")
     args = parser.parse_args(argv)
