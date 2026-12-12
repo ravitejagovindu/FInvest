@@ -1,5 +1,5 @@
 # India's own numbers, edited by hand.
-# _pct is a percent number (0.10 means 0.10%), _inr is rupees, _cr is crore rupees.
+# _pct is a percent number (0.10 means 0.10%), _inr is rupees. min_adtv is in India's turnover unit, the crore (10,000,000 rupees).
 
 [costs]
 stt_buy_pct = 0.10                    # securities transaction tax on buys
@@ -13,7 +13,7 @@ brokerage_per_order_inr = 0.0         # broker's fee per order
 
 [universe]
 adtv_window_days = 20                 # days in the average daily traded value (ADTV) window
-min_adtv_cr = 25.0                    # minimum average daily traded value
+min_adtv = 25.0                       # minimum average daily traded value, in the market's turnover unit (India: crore rupees)
 min_listing_age_trading_days = 252    # minimum listing age in trading days
 exclude_surveillance = true           # a stock on an NSE surveillance list (ASM or GSM) that day is not eligible
 

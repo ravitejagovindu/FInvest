@@ -3,7 +3,7 @@
 Dates are ISO text (YYYY-MM-DD) or date objects.
 """
 
-from .adtv import adtv_cr
+from .adtv import adtv
 from .listing_age import listing_age
 
 
@@ -17,7 +17,8 @@ def is_eligible(
     volumes,
     min_listing_age_trading_days,
     adtv_window_days,
-    min_adtv_cr,
+    min_adtv,
+    turnover_unit_size,
     symbol=None,
     surveillance=None,
     exclude_surveillance=True,
@@ -26,7 +27,7 @@ def is_eligible(
     and trades enough value.
 
     is_fund must say whether it is a fund under any of its names. surveillance
-    is the session's set of symbols on any NSE surveillance list (ASM or GSM),
+    is the session's set of symbols on any of the market's restriction lists,
     or None when the session has no complete snapshot; with exclude_surveillance
     true, a symbol in the set is not eligible. None excludes nothing.
     """
@@ -37,5 +38,5 @@ def is_eligible(
     age = listing_age(first_bar, as_of, index_first, own_sessions)
     if age < min_listing_age_trading_days:
         return False
-    traded = adtv_cr(closes, volumes, adtv_window_days)
-    return traded is not None and traded > min_adtv_cr
+    traded = adtv(closes, volumes, adtv_window_days, turnover_unit_size)
+    return traded is not None and traded > min_adtv

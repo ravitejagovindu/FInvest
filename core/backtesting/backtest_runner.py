@@ -112,7 +112,10 @@ def run_backtest(
         "execution": dict(cfg["execution"]),
         "stale_exit_sessions": cfg["engine"]["stale_exit_sessions"],
     }
-    universe = dict(the_market.settings["universe"])
+    universe = {
+        **the_market.settings["universe"],
+        "turnover_unit_size": the_market.turnover_unit["size"],
+    }
     slippage_pct = max(
         cfg["execution"]["entry_slippage_pct"], cfg["execution"]["exit_slippage_pct"]
     )

@@ -11,7 +11,7 @@ def eligible_stocks(as_of, market, universe, history_days):
     """The stocks eligible on as_of, as [(symbol, bars)] in the reader's order.
 
     market is {"db_path", "ref_dir"}; universe is {"adtv_window_days",
-    "min_adtv_cr", "min_listing_age_trading_days", "exclude_surveillance",
+    "min_adtv", "turnover_unit_size", "min_listing_age_trading_days", "exclude_surveillance",
     "surveillance"}. Each stock's bars run from history_days calendar days
     before as_of to as_of. A stock counts when it has bars, the last dated
     as_of, and passes is_eligible. Nothing is written.
@@ -34,7 +34,8 @@ def eligible_stocks(as_of, market, universe, history_days):
             volumes=[bar.volume_raw for bar in bars],
             min_listing_age_trading_days=universe["min_listing_age_trading_days"],
             adtv_window_days=universe["adtv_window_days"],
-            min_adtv_cr=universe["min_adtv_cr"],
+            min_adtv=universe["min_adtv"],
+            turnover_unit_size=universe["turnover_unit_size"],
             symbol=symbol,
             surveillance=universe["surveillance"],
             exclude_surveillance=universe["exclude_surveillance"],

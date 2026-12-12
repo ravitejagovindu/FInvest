@@ -1,10 +1,9 @@
 """Average daily traded value."""
 
-RUPEES_PER_CRORE = 10_000_000
 
-
-def adtv_cr(closes, volumes, window):
-    """The average daily traded value over the last window sessions, in crore.
+def adtv(closes, volumes, window, unit_size):
+    """The average daily traded value over the last window sessions, in the
+    market's turnover unit (unit_size of the currency).
 
     closes and volumes are the stock's own raw values, oldest first. Returns
     None if there are fewer than window of them.
@@ -18,4 +17,4 @@ def adtv_cr(closes, volumes, window):
     if len(closes) < window:
         return None
     traded = sum(c * v for c, v in zip(closes[-window:], volumes[-window:]))
-    return traded / window / RUPEES_PER_CRORE
+    return traded / window / unit_size
