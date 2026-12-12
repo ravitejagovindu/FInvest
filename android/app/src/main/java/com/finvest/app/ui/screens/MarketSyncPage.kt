@@ -35,6 +35,7 @@ import com.finvest.app.ui.components.FSheet
 import com.finvest.app.ui.components.FailureCard
 import com.finvest.app.ui.components.LiveDot
 import com.finvest.app.ui.components.MarketDropdown
+import com.finvest.app.ui.components.NotSetUpCard
 import com.finvest.app.ui.components.PageFrame
 import com.finvest.app.ui.components.PrimaryButton
 import com.finvest.app.ui.components.SecondaryButton
@@ -180,7 +181,7 @@ fun kindColor(c: FColors, kind: SyncWords.Kind): Color = when (kind) {
  * Sync now and Fix stuck sync.
  */
 @Composable
-fun MarketSyncPage(vm: AppViewModel, onBack: () -> Unit) {
+fun MarketSyncPage(vm: AppViewModel, onBack: () -> Unit, onMarketSetup: () -> Unit) {
     val c = FTheme.colors
     val me by vm.me.collectAsStateWithLifecycle()
     val data by vm.data.collectAsStateWithLifecycle()
@@ -204,7 +205,9 @@ fun MarketSyncPage(vm: AppViewModel, onBack: () -> Unit) {
     }
     PageFrame("Market sync", onBack, footer = footer) {
         MarketDropdown(data.markets, market?.name, { chosen = it })
-        h.failure?.let { FailureCard(it.message, it.network) { h.reload() } }
+        h.failure?.let {
+            if (it.marketNotSetUp) NotSetUpCard(owner, onMarketSetup) else FailureCard(it.message, it.network) { h.reload() }
+        }
         if (jobs == null) {
             if (h.failure == null) Text("Loading the market sync…", style = FType.label, color = c.muted)
             return@PageFrame

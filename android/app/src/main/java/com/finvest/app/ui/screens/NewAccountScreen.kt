@@ -51,6 +51,7 @@ import com.finvest.app.ui.components.FIcon
 import com.finvest.app.ui.components.FIcons
 import com.finvest.app.ui.components.LabeledField
 import com.finvest.app.ui.components.MarketDropdown
+import com.finvest.app.ui.components.NotSetUpCard
 import com.finvest.app.ui.components.PageFrame
 import com.finvest.app.ui.components.PrimaryButton
 import com.finvest.app.ui.components.SecondaryButton
@@ -67,8 +68,10 @@ import kotlinx.coroutines.launch
 
 /** New account: Basics, Risk limits, Costs (pre-filled from GET /cost-defaults), Strategy, then Review and Create. */
 @Composable
-fun NewAccountScreen(vm: AppViewModel, onBack: () -> Unit, onCreated: () -> Unit) {
+fun NewAccountScreen(vm: AppViewModel, onBack: () -> Unit, onMarketSetup: () -> Unit, onCreated: () -> Unit) {
     val c = FTheme.colors
+    val me by vm.me.collectAsStateWithLifecycle()
+    val owner = me?.isOwner == true
     val data by vm.data.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
     val nextPaper = data.accounts.count { it.mode == "paper" } + 1
@@ -99,6 +102,8 @@ fun NewAccountScreen(vm: AppViewModel, onBack: () -> Unit, onCreated: () -> Unit
     var defaults by remember(market?.name) { mutableStateOf<Map<String, Double>?>(null) }
     var costsFilled by rememberSaveable(market?.name) { mutableStateOf(false) }
     var defaultsProblem by remember { mutableStateOf<String?>(null) }
+    // The backend said the market has no data folder yet: the cost defaults cannot load, and no account can be made.
+    var notSetUp by remember(market?.name) { mutableStateOf(false) }
     var defaultsTry by remember { mutableIntStateOf(0) }
     LaunchedEffect(market?.name, defaultsTry) {
         val name = market?.name ?: return@LaunchedEffect
@@ -106,13 +111,18 @@ fun NewAccountScreen(vm: AppViewModel, onBack: () -> Unit, onCreated: () -> Unit
             .onSuccess { d ->
                 defaults = d
                 defaultsProblem = null
+                notSetUp = false
                 if (!costsFilled) {
                     costTexts.clear()
                     costTexts.addAll(CostFields.texts(d, fields))
                     costsFilled = true
                 }
             }
-            .onFailure { defaultsProblem = ApiClient.failureOf(it).message }
+            .onFailure {
+                val failure = ApiClient.failureOf(it)
+                notSetUp = failure.marketNotSetUp
+                defaultsProblem = failure.message
+            }
     }
     val chosenCosts = CostFields.costs(costTexts.toList(), fields)
 
@@ -120,7 +130,7 @@ fun NewAccountScreen(vm: AppViewModel, onBack: () -> Unit, onCreated: () -> Unit
     val step1Ok = name.isNotBlank() && (num(money) ?: 0.0) > 0
     val step2Ok = listOf(risk, total, sector).all { (num(it) ?: 0.0) > 0 } && (hold.trim().toIntOrNull() ?: 0) >= 1
     val canNext = when (step) {
-        1 -> step1Ok
+        1 -> step1Ok && !notSetUp
         2 -> step2Ok
         3 -> chosenCosts != null
         4 -> chosen != null
@@ -191,6 +201,7 @@ fun NewAccountScreen(vm: AppViewModel, onBack: () -> Unit, onCreated: () -> Unit
                     1 -> {
                         StepTitle("Basics")
                         MarketDropdown(data.markets, market?.name, { marketName = it; strategyId = null })
+                        if (notSetUp) NotSetUpCard(owner, onMarketSetup)
                         LabeledField("Account name", name, { name = it })
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Text("Type", style = FType.label, color = c.muted)
@@ -214,8 +225,12 @@ fun NewAccountScreen(vm: AppViewModel, onBack: () -> Unit, onCreated: () -> Unit
                         StepTitle("Costs")
                         Text("Pre-filled with the standard costs. Each one can be changed.", style = FType.label.copy(fontWeight = FontWeight.Medium), color = c.muted)
                         defaultsProblem?.let { message ->
-                            StatusBanner("Not loaded.", message, c.loss)
-                            SecondaryButton("Retry", { defaultsTry += 1 })
+                            if (notSetUp) {
+                                NotSetUpCard(owner, onMarketSetup)
+                            } else {
+                                StatusBanner("Not loaded.", message, c.loss)
+                                SecondaryButton("Retry", { defaultsTry += 1 })
+                            }
                         }
                         fields.forEachIndexed { i, field ->
                             LabeledField(field.label, costTexts.getOrElse(i) { "" }, { if (i < costTexts.size) costTexts[i] = it }, unit = field.unit, keyboard = KeyboardType.Decimal)

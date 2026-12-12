@@ -37,7 +37,7 @@ import com.finvest.app.util.SyncWords
 
 /**
  * Profile: the user's name (GET /me), the Accounts, Strategies and Market sync rows, each opening its own
- * page, the Users row for the owner only, Settings, then Change password and Log out.
+ * page, the Market setup and Users rows for the owner only, Settings, then Change password and Log out.
  */
 @Composable
 fun ProfileScreen(vm: AppViewModel, nav: NavHostController) {
@@ -69,6 +69,7 @@ fun ProfileScreen(vm: AppViewModel, nav: NavHostController) {
                 val owner = me?.isOwner == true
                 KeyValueRow("Market sync", sync, divider = owner, onClick = { nav.open(Routes.SYNC) })
                 if (owner) {
+                    KeyValueRow("Market setup", "Create, fill, copy", onClick = { nav.open(Routes.SETUP) })
                     KeyValueRow("Users", "Reset a user", divider = false, onClick = { nav.open(Routes.USERS) })
                 }
             }

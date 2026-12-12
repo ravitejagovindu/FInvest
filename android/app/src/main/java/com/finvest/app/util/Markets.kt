@@ -4,6 +4,8 @@ import com.finvest.app.net.Account
 import com.finvest.app.net.Currency
 import com.finvest.app.net.Market
 import com.finvest.app.net.StrategySummary
+import java.time.DateTimeException
+import java.time.ZoneId
 
 /**
  * The markets the server lists (GET /markets), kept after sign-in; every market-aware screen reads them
@@ -35,6 +37,17 @@ object Markets {
      * sentence ("Beat Nifty", "+4.2% vs Nifty"); the full name is used where there is room.
      */
     fun shortBenchmark(name: String): String = name.replace(Regex("""\s+\d+$"""), "").ifBlank { name }
+
+    /**
+     * The time zone dates are read in for a market: its own (GET /markets time_zone); the phone's zone
+     * while the market is unknown or its zone name cannot be read.
+     */
+    fun zoneOf(market: Market?): ZoneId =
+        try {
+            if (market == null) ZoneId.systemDefault() else ZoneId.of(market.timeZone)
+        } catch (_: DateTimeException) {
+            ZoneId.systemDefault()
+        }
 
     /** The strategies a new account of a market can use: active and Approved in that market. */
     fun usable(byMarket: Map<String, List<StrategySummary>>, market: String): List<StrategySummary> =

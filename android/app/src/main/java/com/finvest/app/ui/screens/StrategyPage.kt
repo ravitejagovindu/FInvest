@@ -45,6 +45,7 @@ import com.finvest.app.ui.components.FIcon
 import com.finvest.app.ui.components.FIcons
 import com.finvest.app.ui.components.FactTile
 import com.finvest.app.ui.components.FailureCard
+import com.finvest.app.ui.components.NotSetUpCard
 import com.finvest.app.ui.components.FoilText
 import com.finvest.app.ui.components.HeroCard
 import com.finvest.app.ui.components.LiveDot
@@ -72,7 +73,7 @@ import kotlinx.coroutines.launch
  * owner also Backtest and validate (with its progress) and Set status.
  */
 @Composable
-fun StrategyPage(vm: AppViewModel, strategyId: String, startMarket: String?, onBack: () -> Unit, onAccount: (String) -> Unit) {
+fun StrategyPage(vm: AppViewModel, strategyId: String, startMarket: String?, onBack: () -> Unit, onAccount: (String) -> Unit, onMarketSetup: () -> Unit) {
     val c = FTheme.colors
     val me by vm.me.collectAsStateWithLifecycle()
     val data by vm.data.collectAsStateWithLifecycle()
@@ -119,7 +120,7 @@ fun StrategyPage(vm: AppViewModel, strategyId: String, startMarket: String?, onB
         }
         ValidationCard(s.validation, market?.currency ?: Markets.NO_CURRENCY, Markets.shortBenchmark(market?.benchmark?.name.orEmpty()))
         if (me?.isOwner == true && s.active && market != null) {
-            OwnerActions(vm, s, market.name, onChanged = { attempt++ })
+            OwnerActions(vm, s, market.name, onChanged = { attempt++ }, onMarketSetup = onMarketSetup)
         }
         SectionHeader("Used by", if (s.accountsUsing.isEmpty()) null else "Tap to open the account")
         if (s.accountsUsing.isEmpty()) {
@@ -229,6 +230,9 @@ class ValidationHolder(
     /** The backend's message when the start was refused. */
     var actionError by mutableStateOf<String?>(null)
         private set
+    /** True when the start was refused because the market has no data folder yet (market_not_set_up). */
+    var notSetUp by mutableStateOf(false)
+        private set
     private var watcher: Job? = null
 
     /** A validation runs (any strategy's), or one was just started and has not ended yet. */
@@ -245,10 +249,16 @@ class ValidationHolder(
         if (busy || running) return
         busy = true
         actionError = null
+        notSetUp = false
         scope.launch {
             vm.validate(strategyId, market)
                 .onSuccess { watch() }
-                .onFailure { actionError = ApiClient.failureOf(it).message; load() }
+                .onFailure {
+                    val failure = ApiClient.failureOf(it)
+                    notSetUp = failure.marketNotSetUp
+                    actionError = failure.message
+                    load()
+                }
             busy = false
         }
     }
@@ -291,7 +301,7 @@ private fun rememberValidation(vm: AppViewModel, strategyId: String, market: Str
 
 /** Owner only: Backtest and validate with its progress, and Set status. */
 @Composable
-private fun OwnerActions(vm: AppViewModel, s: StrategyDetail, market: String, onChanged: () -> Unit) {
+private fun OwnerActions(vm: AppViewModel, s: StrategyDetail, market: String, onChanged: () -> Unit, onMarketSetup: () -> Unit) {
     val c = FTheme.colors
     val scope = rememberCoroutineScope()
     val h = rememberValidation(vm, s.strategyId, market, onChanged)
@@ -354,7 +364,8 @@ private fun OwnerActions(vm: AppViewModel, s: StrategyDetail, market: String, on
             }
         }
     }
-    h.actionError?.let { StatusBanner("Not started.", it, c.loss, Modifier.fillMaxWidth()) }
+    if (h.notSetUp) NotSetUpCard(true, onMarketSetup)
+    else h.actionError?.let { StatusBanner("Not started.", it, c.loss, Modifier.fillMaxWidth()) }
     if (s.canValidate) {
         PrimaryButton(
             if (h.running) "Validation running…" else "Backtest and validate",

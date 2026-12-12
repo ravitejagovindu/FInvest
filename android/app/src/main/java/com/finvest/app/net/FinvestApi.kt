@@ -39,6 +39,14 @@ interface FinvestApi {
     @GET("markets")
     suspend fun markets(): List<Market>
 
+    /** Owner only: a market's setup state (its data, history, running job and last result). */
+    @GET("markets/{name}/setup")
+    suspend fun marketSetup(@Path("name") name: String): SetupState
+
+    /** Owner only: starts a setup job (create, fill or copy) in the background (202). */
+    @POST("markets/{name}/setup")
+    suspend fun startMarketSetup(@Path("name") name: String, @Body body: SetupRequest): Started
+
     @GET("cost-defaults")
     suspend fun costDefaults(@Query("market") market: String? = null): Map<String, Double>
 

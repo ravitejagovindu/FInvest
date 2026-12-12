@@ -16,6 +16,8 @@ import com.finvest.app.net.LoggedOut
 import com.finvest.app.net.NewAccountRequest
 import com.finvest.app.net.Performance
 import com.finvest.app.net.Position
+import com.finvest.app.net.SetupRequest
+import com.finvest.app.net.SetupState
 import com.finvest.app.net.Started
 import com.finvest.app.net.StatusRequest
 import com.finvest.app.net.StrategyDetail
@@ -228,6 +230,13 @@ class Repository(private val saveCurrent: suspend (String?) -> Unit) {
         }
         return result
     }
+
+    /** GET /markets/{name}/setup (owner only): loaded once when the page opens or Refresh is tapped. */
+    suspend fun marketSetup(market: String): Result<SetupState> = call { it.marketSetup(market) }
+
+    /** POST /markets/{name}/setup (owner only): starts a setup job; the answer is at once (202). */
+    suspend fun startMarketSetup(market: String, body: SetupRequest): Result<Started> =
+        call { it.startMarketSetup(market, body) }
 
     /** GET /jobs: a market's daily job, its recent runs and each account's progress. */
     suspend fun jobs(market: String): Result<Jobs> = call { it.jobs(market) }
