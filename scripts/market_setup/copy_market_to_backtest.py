@@ -1,13 +1,14 @@
 """Copy a market's live price data into its backtest folder.
 
 python -m scripts.market_setup.copy_market_to_backtest --market <name>
-    --data-dir <live folder> --backtest-dir <backtest folder>
+    --data-dir <live folder> --backtest-dir <backtest folder> [--progress <file>]
 
 Copies <live folder>/<market folder>/market.db (through SQLite's backup, into a
 file of another name that is moved into place when whole, so the copy is never
 half-written) and the reference folder into <backtest folder>/<market folder>.
 Never touches the backtest accounts file or its runs folder. Holds the market's
-pass lock while it copies.
+pass lock while it copies. With --progress <file> it keeps a small JSON of its
+steps (see progress.py).
 
 Exit codes: 0 copied, 1 the copy failed, 2 cannot start (unknown market, no live
 market database), 7 the pass lock is held.
@@ -23,6 +24,7 @@ from pathlib import Path
 
 from core.data.accounts import api as accounts_api
 from core.markets import api as markets
+from scripts.market_setup.progress import Progress
 
 
 def log(text):
@@ -69,12 +71,25 @@ def main(argv=None):
     parser.add_argument("--market", required=True)
     parser.add_argument("--data-dir", required=True, help="the live data folder")
     parser.add_argument("--backtest-dir", required=True, help="the backtest data folder")
+    parser.add_argument("--progress", help="a file to keep a small JSON of the progress in")
     args = parser.parse_args(argv)
     try:
         the_market = markets.market(args.market)
     except ValueError as exc:
         log(f"cannot start: {exc}")
         return 2
+    progress = Progress(args.progress, "copy", the_market)
+    try:
+        code = _run(args, the_market, progress)
+    except Exception as exc:
+        progress.finish(1, message=f"{type(exc).__name__}: {exc}")
+        raise
+    progress.finish(code)
+    return code
+
+
+def _run(args, the_market, progress):
+    log = progress.say
     live = Path(args.data_dir) / the_market.folder
     backtest = Path(args.backtest_dir) / the_market.folder
     if not (live / "market.db").is_file():
@@ -93,8 +108,11 @@ def main(argv=None):
     with lock:
         try:
             backtest.mkdir(exist_ok=True)
+            progress.step("Copying the price data", 0, 2)
             copy_database(live / "market.db", backtest / "market.db")
+            progress.step("Copying the reference lists", 1, 2)
             copy_reference(live / "reference", backtest / "reference")
+            progress.advance(2)
         except (OSError, sqlite3.Error, shutil.Error) as exc:
             log(f"the copy failed: {exc}")
             return 1
