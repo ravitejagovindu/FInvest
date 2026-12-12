@@ -1,4 +1,4 @@
-"""The backend for the Android app: 29 APIs, all data through core.service.api.
+"""The backend for the Android app: 31 APIs, all data through core.service.api.
 
 Every API except POST /register, POST /login and POST /reset-password needs
 the header Authorization: Bearer <token>; a missing or unknown token gets 401.
@@ -6,6 +6,8 @@ POST /jobs/run and POST /accounts/{id}/catch-up also start one script,
 scripts.run_pass, in the background. POST /strategies/refresh runs
 scripts.register_strategies and waits for it; POST /strategies/{id}/validate
 starts a validation (core.backtesting.validation) in the background.
+POST /markets/{name}/setup starts one market setup script (scripts.market_setup)
+in the background; GET /markets/{name}/setup reads its state. Both are owner only.
 The market-aware routes take ?market= (a body field on a POST); a missing one
 means the home market.
 """
@@ -21,7 +23,7 @@ from typing import Dict, NamedTuple, Optional
 from fastapi import Depends, FastAPI, Header, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from core.service import api as door
@@ -36,6 +38,7 @@ BACKTEST_DIR = SETTINGS.backtest_dir
 REPO_ROOT = Path(__file__).resolve().parent.parent
 PASS_LOG = "pass.log"  # in the data folder's logs
 VALIDATION_LOG = "validation.log"  # in the data folder's logs
+SETUP_LOG = "setup.log"  # in the data folder's logs
 REFRESH_SECONDS = 60  # the longest a refresh waits for the register step
 
 _refreshing = threading.Lock()  # one refresh at a time
@@ -90,7 +93,7 @@ async def _service_error(request: Request, exc: door.ServiceError):
     if isinstance(exc, door.NotFound):
         status = 401 if exc.code == "not_signed_in" else 404
     elif isinstance(exc, door.Refused):
-        status = 403 if exc.code == "owner_only" else 409
+        status = 403 if exc.code in ("owner_only", "not_owner") else 409
     else:
         status = 422
     return _error(status, exc.code, exc.message)
@@ -192,6 +195,58 @@ def reset_user(username: str, signed: Signed = Depends(signed_in)):
 @app.get("/markets")
 def markets(user: dict = Depends(current_user)):
     return door.market_list()
+
+
+class SetupBody(BaseModel):
+    action: str
+    from_date: Optional[str] = Field(default=None, alias="from")
+    to: Optional[str] = None
+
+
+@app.get("/markets/{name}/setup")
+def market_setup_state(name: str, user: dict = Depends(current_user)):
+    """Owner only: the state of a market's setup (the door reads it)."""
+    return door.setup_state(DATA_DIR, BACKTEST_DIR, user, name)
+
+
+@app.post("/markets/{name}/setup", status_code=202)
+def start_market_setup(name: str, body: SetupBody, user: dict = Depends(current_user)):
+    """Owner only: start one setup script (create, fill or copy) in the background.
+    The setup lock is held until the script ends; answers at once."""
+    door.setup_allowed(DATA_DIR, user, name, body.action, body.from_date, body.to)
+    if body.action != "fill" and BACKTEST_DIR is None:
+        return _error(
+            409, "no_backtest_dir",
+            "the backend has no backtest data folder (FINVEST_BACKTEST_DIR is not set)",
+        )
+    data_dir = Path(DATA_DIR).resolve()
+    script = {"create": "create_market_data", "fill": "fill_market_history",
+              "copy": "copy_market_to_backtest"}[body.action]
+    command = [
+        sys.executable, "-m", f"scripts.market_setup.{script}", "--market", name,
+        "--data-dir", str(data_dir),
+        "--progress", str(data_dir / door.SETUP_PROGRESS_FILE),
+    ]
+    if body.action == "fill":
+        command += ["--from", body.from_date, "--to", body.to]
+    else:
+        command += ["--backtest-dir", str(Path(BACKTEST_DIR).resolve())]
+    lock = door.hold_setup_lock(DATA_DIR)
+    try:
+        process = _start_detached(command, SETUP_LOG)
+    except Exception:
+        lock.release()
+        raise
+    threading.Thread(target=_release_after, args=(process, lock), daemon=True).start()
+    return {"started": True}
+
+
+def _release_after(process, lock):
+    """Let the setup lock go when the script ends."""
+    try:
+        process.wait()
+    finally:
+        lock.release()
 
 
 @app.get("/cost-defaults")
@@ -308,7 +363,7 @@ def _start_pass(market_name, account_id=None):
 
 def _start_detached(command, log_name):
     """Start a command detached (same Python, the repo root as working folder),
-    its output appended to the data folder's logs/<log_name>."""
+    its output appended to the data folder's logs/<log_name>. Returns the process."""
     logs = Path(DATA_DIR).resolve() / "logs"
     logs.mkdir(parents=True, exist_ok=True)
     options = {}
@@ -319,7 +374,7 @@ def _start_detached(command, log_name):
     else:
         options["start_new_session"] = True
     with open(logs / log_name, "ab") as output:
-        subprocess.Popen(
+        return subprocess.Popen(
             command,
             cwd=REPO_ROOT,
             stdin=subprocess.DEVNULL,

@@ -376,6 +376,57 @@ data class Market(
     @SerialName("cost_fields") val costFields: List<CostField>,
     @SerialName("restriction_label") val restrictionLabel: String,
     @SerialName("has_lists") val hasLists: Boolean,
+    /** The market's time zone (an IANA name such as Asia/Kolkata): dates on screen are read in it. */
+    @SerialName("time_zone") val timeZone: String,
+)
+
+/** The running setup job, from GET /markets/{name}/setup (owner only). */
+@Serializable
+data class SetupJob(
+    @SerialName("action") val action: String? = null,
+    @SerialName("market") val market: String? = null,
+    @SerialName("step") val step: String? = null,
+    @SerialName("done") val done: Int = 0,
+    @SerialName("total") val total: Int = 0,
+    @SerialName("current_day") val currentDay: String? = null,
+    @SerialName("started") val started: String? = null,
+)
+
+/** The last finished setup job of the market; finished is null for one that stopped without finishing. */
+@Serializable
+data class SetupResult(
+    @SerialName("action") val action: String? = null,
+    @SerialName("market") val market: String? = null,
+    @SerialName("started") val started: String? = null,
+    @SerialName("finished") val finished: String? = null,
+    @SerialName("exit_code") val exitCode: Int? = null,
+    @SerialName("loaded") val loaded: List<String> = emptyList(),
+    @SerialName("skipped") val skipped: List<String> = emptyList(),
+    @SerialName("failed") val failed: List<String> = emptyList(),
+    @SerialName("message") val message: String? = null,
+)
+
+/** GET /markets/{name}/setup: whether the market is set up, its history, and the setup job. */
+@Serializable
+data class SetupState(
+    @SerialName("market") val market: String,
+    @SerialName("label") val label: String,
+    @SerialName("set_up") val setUp: Boolean,
+    @SerialName("first_day") val firstDay: String? = null,
+    @SerialName("last_day") val lastDay: String? = null,
+    @SerialName("sealed_through") val sealedThrough: String? = null,
+    @SerialName("backtest_copied_at") val backtestCopiedAt: String? = null,
+    @SerialName("running") val running: Boolean,
+    @SerialName("job") val job: SetupJob? = null,
+    @SerialName("last_result") val lastResult: SetupResult? = null,
+)
+
+/** The body of POST /markets/{name}/setup: action is create, fill or copy; from and to only for fill. */
+@Serializable
+data class SetupRequest(
+    @SerialName("action") val action: String,
+    @SerialName("from") val from: String? = null,
+    @SerialName("to") val to: String? = null,
 )
 
 /** The body of POST /jobs/run and POST /jobs/clear-stuck. */

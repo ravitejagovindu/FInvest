@@ -15,7 +15,7 @@ from core.data.accounts import store
 
 from .reads import (
     Invalid, NotFound, Refused, approved_for_current, connect, get_strategy, market_named,
-    owner_only,
+    owner_only, require_set_up,
 )
 
 _PROGRESS_FILE = "validation_progress.json"  # written by the validation run only
@@ -43,12 +43,13 @@ def _validation_running(data_dir):
 
 def validation_allowed(data_dir, user, strategy_id, market_name=None):
     """None when the owner may start a validation of the strategy in the market
-    (default home) now; otherwise Refused (owner_only, strategy_inactive,
+    (default home) now; otherwise Refused (owner_only, market_not_set_up, strategy_inactive,
     already_approved, validation_running) or NotFound (strategy_not_found), or
     Invalid (bad_market)."""
     the_market = market_named(market_name)
     with connect(data_dir) as conn:
         owner_only(conn, user)
+        require_set_up(data_dir, the_market)
         row = _strategy(conn, strategy_id, the_market.name)
         _refuse_inactive(row)
         if approved_for_current(row):

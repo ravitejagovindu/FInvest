@@ -9,6 +9,8 @@ Exit 0 when a result was written (passed or not), 2 when it cannot start.
 import argparse
 import sys
 
+from core.markets import api as markets
+
 from .api import CannotStart, validate_strategy
 
 
@@ -20,7 +22,7 @@ def main(arguments=None):
     parser.add_argument("--strategy", required=True, help="the strategy id")
     parser.add_argument("--backtest-dir", required=True, help="the backtest data folder")
     parser.add_argument("--live-dir", required=True, help="the folder of the live accounts file")
-    parser.add_argument("--market", default="india", help="the market to validate in")
+    parser.add_argument("--market", default=markets.HOME, help="the market to validate in")
     parser.add_argument(
         "--runs", type=int, default=None,
         help="random runs (default: the config's [validation] random_runs)",

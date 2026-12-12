@@ -18,6 +18,8 @@ import com.finvest.app.net.PhoneSettings
 import com.finvest.app.net.Position
 import com.finvest.app.net.RegisterRequest
 import com.finvest.app.net.ResetPasswordRequest
+import com.finvest.app.net.SetupRequest
+import com.finvest.app.net.SetupState
 import com.finvest.app.net.SignedIn
 import com.finvest.app.net.Started
 import com.finvest.app.net.StrategyDetail
@@ -156,6 +158,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     suspend fun createAccount(body: NewAccountRequest): Result<Account> = repository.createAccount(body)
 
     suspend fun deleteAccount(accountId: String): Result<String> = repository.deleteAccount(accountId)
+
+    suspend fun marketSetup(market: String): Result<SetupState> = repository.marketSetup(market)
+
+    suspend fun startMarketSetup(market: String, body: SetupRequest): Result<Started> =
+        repository.startMarketSetup(market, body)
 
     suspend fun jobs(market: String): Result<Jobs> = repository.jobs(market)
 

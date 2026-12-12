@@ -3,6 +3,8 @@
 import argparse
 import sys
 
+from core.markets import api as markets
+
 from .backtest_runner import Refused, run_backtest
 
 
@@ -20,7 +22,7 @@ def main(arguments=None):
     )
     parser.add_argument("--account", default="backtest", help="account id")
     parser.add_argument("--config", help="path to the shared config")
-    parser.add_argument("--market", default="india", help="the market the run is in")
+    parser.add_argument("--market", default=markets.HOME, help="the market the run is in")
     parser.add_argument(
         "--strategy",
         required=True,

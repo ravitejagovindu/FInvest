@@ -15,6 +15,7 @@ from .reads import (
     _account_row,
     connect,
     own_accounts,
+    require_set_up,
     user_row,
 )
 
@@ -80,7 +81,7 @@ def create_account(
     costs=None,
     market=markets.HOME,
 ):
-    """Create an active account of the user in a market (default india) running
+    """Create an active account of the user in a market (default: the home market) running
     one strategy; returns it as get_account. The strategy must be active and
     approved for that market. costs holds any of the market's cost values; a
     missing one comes from that market's cost defaults. Names are unique per
@@ -89,6 +90,7 @@ def create_account(
         the_market = markets.market(market)
     except ValueError as error:
         raise Invalid("bad_market", str(error)) from None
+    require_set_up(data_dir, the_market)
     if mode not in ("paper", "live"):
         raise Invalid("bad_mode", "mode must be paper or live")
     if mode == "live" and not store.LIVE_ENABLED:

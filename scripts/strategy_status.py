@@ -7,7 +7,7 @@ python -m scripts.strategy_status --data-dir <folder> --strategy <id>
 
 Opens the accounts file with layout 7, saves the strategy's row from its
 description, then sets the statuses given (Not started, Testing or Approved)
-in the market's row (default india).
+in the market's row (default: the home market).
 A backtest status of Approved is refused unless the row's latest validation
 Passed for its current settings (validated_version equals current_version):
 the store's shared approval check, which the door uses too.
@@ -162,7 +162,7 @@ def main(argv=None):
     parser = argparse.ArgumentParser(prog="python -m scripts.strategy_status")
     parser.add_argument("--data-dir", required=True)
     parser.add_argument("--strategy", required=True)
-    parser.add_argument("--market", default="india")
+    parser.add_argument("--market", default=markets.HOME)
     parser.add_argument("--backtest")
     parser.add_argument("--paper")
     parser.add_argument("--record-validation")

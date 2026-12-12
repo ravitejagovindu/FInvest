@@ -51,7 +51,6 @@ import com.finvest.app.util.Format
 import com.finvest.app.util.Markets
 import com.finvest.app.util.StrategyWords
 import java.time.LocalDate
-import java.time.ZoneId
 
 /** Dashboard: the Value hero and the Portfolio ticket card. */
 @Composable
@@ -60,7 +59,7 @@ fun DashboardScreen(data: AppData, vm: AppViewModel, onPositions: (Int) -> Unit)
     val account = data.account
     val cur = data.currency
     val benchmark = data.market?.benchmark?.name
-    val today = Format.longDate(LocalDate.now(ZoneId.of("Asia/Kolkata")))
+    val today = Format.longDate(LocalDate.now(Markets.zoneOf(data.market)))
     val latest = data.values.lastOrNull()?.date ?: account?.latestDaily?.date
     TabBody(refreshing = data.loading, onRefresh = vm::refresh) {
         ScreenHeader(if (latest != null) "$today · prices of ${Format.shortDate(latest)}" else "$today · no prices yet", "Dashboard")

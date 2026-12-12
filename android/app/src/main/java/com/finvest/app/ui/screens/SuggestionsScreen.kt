@@ -80,7 +80,7 @@ fun SuggestionsScreen(data: AppData, vm: AppViewModel) {
     val strategyNames = (data.account?.strategyIds ?: emptyList()).map(data::strategyName)
 
     TabBody(refreshing = data.loading, onRefresh = vm::refresh) {
-        ScreenHeader(strategyNames.joinToString(" Â· ").ifEmpty { "No strategy" }, "Suggestions")
+        ScreenHeader(strategyNames.joinToString(" · ").ifEmpty { "No strategy" }, "Suggestions")
         data.failure?.let { FailureCard(it.message, it.network, vm::refresh) }
         if (pending > 0) {
             Row(
@@ -120,9 +120,9 @@ fun SuggestionsScreen(data: AppData, vm: AppViewModel) {
         // List view: grouped by signal date; the API already orders newest first, then rank
         if (!cards) visible.groupBy { it.signalDate }.forEach { (date, items) ->
             val group = all.filter { it.signalDate == date }
-            val names = group.map { data.strategyName(it.strategyId) }.distinct().joinToString(" Â· ")
+            val names = group.map { data.strategyName(it.strategyId) }.distinct().joinToString(" · ")
             val fill = group.firstNotNullOfOrNull { it.fillDate }
-            val sub = if (fill != null) "$names Â· filled ${Format.shortDate(fill)}" else "$names Â· waiting for the next open"
+            val sub = if (fill != null) "$names · filled ${Format.shortDate(fill)}" else "$names · waiting for the next open"
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Row(Modifier.fillMaxWidth().padding(start = 4.dp, end = 4.dp, top = 2.dp).rise(), verticalAlignment = Alignment.Bottom) {
                     Text(Format.shortDate(date), style = FType.symbol.copy(fontSize = FType.symbol.fontSize * 1.03f), color = c.text, modifier = Modifier.padding(end = 10.dp))
@@ -249,7 +249,7 @@ private fun SuggestionSheet(t: Suggestion, data: AppData, onDismiss: () -> Unit)
             Monogram(Format.mono(t.symbol), 52.dp)
             Column(Modifier.weight(1f)) {
                 Text(t.symbol, style = FType.symbol.copy(fontSize = FType.symbol.fontSize * 1.38f), color = c.text)
-                Text(listOfNotNull(t.sector, strategy).joinToString(" Â· "), style = FType.label.copy(fontWeight = FontWeight.Medium), color = c.muted)
+                Text(listOfNotNull(t.sector, strategy).joinToString(" · "), style = FType.label.copy(fontWeight = FontWeight.Medium), color = c.muted)
             }
             SideTag("BUY", c.gain, large = true)
         }
@@ -267,7 +267,7 @@ private fun SuggestionSheet(t: Suggestion, data: AppData, onDismiss: () -> Unit)
             val risk = Figures.ticketRisk(t)
             val riskText = when {
                 risk == null -> Format.DASH
-                value != null && value > 0 -> "${Format.money(risk, cur)} Â· ${Format.plainPct(risk / value * 100)}"
+                value != null && value > 0 -> "${Format.money(risk, cur)} · ${Format.plainPct(risk / value * 100)}"
                 else -> Format.money(risk, cur)
             }
             add(Triple("Risk", riskText, c.text))

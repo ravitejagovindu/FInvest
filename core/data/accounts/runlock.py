@@ -9,6 +9,9 @@ stays; only the lock on it matters.
 The validation lock is the same kind of lock on validation.lock in the live
 data folder (Live_Data itself, not a market's folder), held for a whole validation run. The two never block each other.
 
+The setup lock is the same kind of lock on setup.lock in the live data folder,
+held for as long as a market setup job runs.
+
 The scheduler lock is the same kind of lock on scheduler.lock in the live data
 folder, held for as long as the scheduler runs. It is separate from the pass
 lock, which the scheduler takes only for the length of each pass.
@@ -20,6 +23,7 @@ from pathlib import Path
 LOCK_FILE = "pass.lock"
 VALIDATION_LOCK_FILE = "validation.lock"
 SCHEDULER_LOCK_FILE = "scheduler.lock"
+SETUP_LOCK_FILE = "setup.lock"
 
 if os.name == "nt":
     import msvcrt

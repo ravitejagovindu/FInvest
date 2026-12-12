@@ -17,7 +17,7 @@ from . import feeds_contract
 CONTRACT = (
     "NAME", "LABEL", "FOLDER", "settings", "clock", "benchmark", "buy_cost", "sell_cost",
     "COST_FIELDS", "RESTRICTED_SERIES", "SURVEILLANCE_LISTS", "RESTRICTION_LABEL",
-    "CURRENCY", "TURNOVER_UNIT", "feeds",
+    "CURRENCY", "TURNOVER_UNIT", "TIME_ZONE", "feeds",
 )
 _UNITS = ("pct", "money")
 _GROUPINGS = ("indian", "western")
@@ -122,6 +122,8 @@ def _build(name, package):
         raise MarketConfigError(
             f"market {name}: TURNOVER_UNIT must be {{'name': a text, 'size': a whole number of 1 or more}}"
         )
+    if not isinstance(module.TIME_ZONE, str) or not module.TIME_ZONE:
+        raise MarketConfigError(f"market {name}: TIME_ZONE must be a zone name such as Asia/Kolkata")
     unfit = feeds_contract.missing(module.feeds)
     if unfit:
         raise MarketConfigError(f"market {name}: its feed lacks {', '.join(unfit)}")
@@ -133,6 +135,7 @@ def _build(name, package):
         feeds=module.feeds,
         settings=module.settings,
         clock=module.clock,
+        time_zone=module.TIME_ZONE,
         benchmark=MappingProxyType(dict(module.benchmark)),
         buy_cost=module.buy_cost,
         sell_cost=module.sell_cost,

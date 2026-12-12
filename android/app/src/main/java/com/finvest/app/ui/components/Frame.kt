@@ -221,6 +221,19 @@ fun NoticeCard(icon: String, title: String, line: String, action: (@Composable (
     }
 }
 
+/**
+ * "Market not set up yet", shown when the backend answers market_not_set_up. The owner gets a link to
+ * Market setup (onOpen); anyone else is told to ask the owner.
+ */
+@Composable
+fun NotSetUpCard(owner: Boolean, onOpen: (() -> Unit)?) {
+    NoticeCard(
+        FIcons.ALERT,
+        "Market not set up yet",
+        if (owner && onOpen != null) "Its data folder does not exist yet. Set it up in Market setup." else "Its data folder does not exist yet. The owner can set it up in Market setup.",
+    ) { if (owner && onOpen != null) SecondaryButton("Open Market setup", onOpen, Modifier.width(220.dp)) }
+}
+
 /** The failure state: "Can't reach the server" with Retry, or the backend's message. */
 @Composable
 fun FailureCard(message: String, network: Boolean, onRetry: () -> Unit) {

@@ -35,6 +35,7 @@ import com.finvest.app.ui.screens.AccountPage
 import com.finvest.app.ui.screens.AccountsPage
 import com.finvest.app.ui.screens.ChangePasswordPage
 import com.finvest.app.ui.screens.MainScreen
+import com.finvest.app.ui.screens.MarketSetupPage
 import com.finvest.app.ui.screens.MarketSyncPage
 import com.finvest.app.ui.screens.NewAccountScreen
 import com.finvest.app.ui.screens.PositionPage
@@ -61,6 +62,7 @@ object Routes {
     const val STRATEGIES = "strategies"
     const val PASSWORD = "password"
     const val USERS = "users"
+    const val SETUP = "market_setup"
 
     fun position(id: String) = "position/${android.net.Uri.encode(id)}"
     fun account(id: String) = "account/${android.net.Uri.encode(id)}"
@@ -157,12 +159,13 @@ private fun AppNavHost(vm: AppViewModel) {
                 Routes.STRATEGY,
                 arguments = listOf(navArgument("market") { type = NavType.StringType; nullable = true; defaultValue = null }),
             ) { entry ->
-                StrategyPage(vm, entry.arguments?.getString("id").orEmpty(), entry.arguments?.getString("market"), onBack = { nav.popBackStack() }, onAccount = { nav.navigate(Routes.account(it)) })
+                StrategyPage(vm, entry.arguments?.getString("id").orEmpty(), entry.arguments?.getString("market"), onBack = { nav.popBackStack() }, onAccount = { nav.navigate(Routes.account(it)) }, onMarketSetup = { nav.open(Routes.SETUP) })
             }
             composable(Routes.NEW) {
                 NewAccountScreen(
                     vm,
                     onBack = { nav.popBackStack() },
+                    onMarketSetup = { nav.open(Routes.SETUP) },
                     onCreated = {
                         tab = 0
                         nav.popBackStack(Routes.MAIN, inclusive = false)
@@ -176,7 +179,10 @@ private fun AppNavHost(vm: AppViewModel) {
                 StrategiesPage(vm, nav)
             }
             composable(Routes.SYNC) {
-                MarketSyncPage(vm, onBack = { nav.popBackStack() })
+                MarketSyncPage(vm, onBack = { nav.popBackStack() }, onMarketSetup = { nav.open(Routes.SETUP) })
+            }
+            composable(Routes.SETUP) {
+                MarketSetupPage(vm, onBack = { nav.popBackStack() })
             }
             composable(Routes.SERVER) {
                 ServerScreen(vm, firstLaunch = false, onDone = { nav.popBackStack() })

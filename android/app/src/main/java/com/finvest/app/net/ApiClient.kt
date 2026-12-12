@@ -59,7 +59,12 @@ object ApiClient {
     }
 
     /** One failure, in plain words. `network` is true when the server could not be reached. */
-    data class Failure(val message: String, val network: Boolean)
+    data class Failure(val message: String, val network: Boolean, val code: String? = null) {
+        /** The backend said the market has no data folder yet (market_not_set_up). */
+        val marketNotSetUp: Boolean get() = code == MARKET_NOT_SET_UP
+    }
+
+    const val MARKET_NOT_SET_UP = "market_not_set_up"
 
     fun failureOf(error: Throwable): Failure = when (error) {
         is HttpException -> {
@@ -77,7 +82,7 @@ object ApiClient {
                     null
                 }
             }
-            Failure(plain(body?.message ?: "The server answered with error ${error.code()}."), false)
+            Failure(plain(body?.message ?: "The server answered with error ${error.code()}."), false, body?.code)
         }
         is IOException -> Failure("Can't reach the server", true)
         is SerializationException -> Failure("The server sent data the app can't read.", false)

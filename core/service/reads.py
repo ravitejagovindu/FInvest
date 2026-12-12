@@ -52,7 +52,8 @@ def market_named(name=None):
 def market_list():
     """Every market there is, in the config's order: name, label, currency
     (code, symbol, grouping, decimals), benchmark name, cost fields (key, label,
-    unit), the label of its restriction chip and whether it has restriction lists."""
+    unit), the label of its restriction chip, whether it has restriction lists and
+    its time zone (IANA name)."""
     result = []
     for name in markets.names():
         one = markets.market(name)
@@ -73,9 +74,19 @@ def market_list():
                 ],
                 "restriction_label": one.restriction_label,
                 "has_lists": one.has_lists,
+                "time_zone": one.time_zone,
             }
         )
     return result
+
+
+def require_set_up(data_dir, the_market):
+    """Refused (market_not_set_up) when the market has no data folder yet."""
+    if not market_dir(data_dir, the_market.name).is_dir():
+        raise Refused(
+            "market_not_set_up",
+            f"the market {the_market.label} has no data folder yet; set it up first",
+        )
 
 
 def market_today_from(name=markets.HOME):
@@ -487,6 +498,7 @@ def cost_defaults(data_dir, market_name=None):
     a map of the market's cost keys (the market's, default home, refreshed from
     its market file by each pass)."""
     the_market = market_named(market_name)
+    require_set_up(data_dir, the_market)
     with connect(data_dir) as conn:
         found = store.cost_defaults(conn, the_market.name)
         if found is None:
