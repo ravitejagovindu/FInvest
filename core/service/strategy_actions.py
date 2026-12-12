@@ -1,7 +1,7 @@
 """The door's strategy actions, all owner only: whether a validation may start,
 a validation's progress, and setting a strategy's statuses.
 
-The statuses are those of the home market (India) for now. The validation lock
+The statuses and validation are those of one market (default home). The validation lock
 (validation.lock) and the progress file (validation_progress.json) are in the
 live data folder itself, not a market's folder; the validation run is
 their only writer, and the door only reads them.
@@ -12,18 +12,18 @@ from pathlib import Path
 
 from core.data.accounts import api as accounts_api
 from core.data.accounts import store
-from core.markets import api as markets
 
 from .reads import (
-    Invalid, NotFound, Refused, approved_for_current, connect, get_strategy, owner_only,
+    Invalid, NotFound, Refused, approved_for_current, connect, get_strategy, market_named,
+    owner_only,
 )
 
 _PROGRESS_FILE = "validation_progress.json"  # written by the validation run only
 _PROGRESS_FIELDS = ("strategy_id", "started", "step", "done", "total", "finished", "outcome")
 
 
-def _strategy(conn, strategy_id):
-    row = store.strategy(conn, strategy_id)
+def _strategy(conn, strategy_id, market_name):
+    row = store.strategy(conn, strategy_id, market_name)
     if row is None:
         raise NotFound("strategy_not_found", f"no strategy {strategy_id!r}")
     return row
@@ -41,13 +41,15 @@ def _validation_running(data_dir):
     return accounts_api.is_locked(data_dir, accounts_api.VALIDATION_LOCK_FILE)
 
 
-def validation_allowed(data_dir, user, strategy_id):
-    """None when the owner may start a validation of the strategy now; otherwise
-    Refused (owner_only, strategy_inactive, already_approved, validation_running) or NotFound
-    (strategy_not_found)."""
+def validation_allowed(data_dir, user, strategy_id, market_name=None):
+    """None when the owner may start a validation of the strategy in the market
+    (default home) now; otherwise Refused (owner_only, strategy_inactive,
+    already_approved, validation_running) or NotFound (strategy_not_found), or
+    Invalid (bad_market)."""
+    the_market = market_named(market_name)
     with connect(data_dir) as conn:
         owner_only(conn, user)
-        row = _strategy(conn, strategy_id)
+        row = _strategy(conn, strategy_id, the_market.name)
         _refuse_inactive(row)
         if approved_for_current(row):
             raise Refused(
@@ -70,22 +72,24 @@ def _progress(data_dir):
     return {field: found.get(field) for field in _PROGRESS_FIELDS}
 
 
-def validation_progress(data_dir, user, strategy_id):
+def validation_progress(data_dir, user, strategy_id, market_name=None):
     """Owner only: {"running", "progress"}. running is true while any validation
     holds the lock; progress is the progress file's content when it is about
     this strategy, else None."""
+    the_market = market_named(market_name)
     with connect(data_dir) as conn:
         owner_only(conn, user)
-        _strategy(conn, strategy_id)
+        _strategy(conn, strategy_id, the_market.name)
     found = _progress(data_dir)
     if found is not None and found.get("strategy_id") != strategy_id:
         found = None
     return {"running": _validation_running(data_dir), "progress": found}
 
 
-def set_status(data_dir, user, strategy_id, backtest=None, paper=None):
+def set_status(data_dir, user, strategy_id, backtest=None, paper=None, market_name=None):
     """Owner only: set a strategy's backtest and/or paper status (Not started,
-    Testing or Approved); returns the strategy as get_strategy does.
+    Testing or Approved) in a market (default home); returns the strategy as
+    get_strategy does for that market.
 
     Backtest Approved needs the latest validation to have Passed for the current
     settings (the shared approval check), else Refused(not_validated). An
@@ -101,15 +105,16 @@ def set_status(data_dir, user, strategy_id, backtest=None, paper=None):
                 "bad_status",
                 f"the {kind} status must be one of {', '.join(store.STRATEGY_STATUSES)}",
             )
+    the_market = market_named(market_name)
     with connect(data_dir) as conn:
         owner_only(conn, user)
-        row = _strategy(conn, strategy_id)
+        row = _strategy(conn, strategy_id, the_market.name)
         _refuse_inactive(row)
         if backtest == "Approved":
             refusal = store.approval_refusal(row)
             if refusal is not None:
                 raise Refused("not_validated", refusal)
         store.set_strategy_status(
-            conn, strategy_id, backtest=backtest, paper=paper, market=markets.HOME
+            conn, strategy_id, backtest=backtest, paper=paper, market=the_market.name
         )
-    return get_strategy(data_dir, user, strategy_id)
+    return get_strategy(data_dir, user, strategy_id, the_market.name)

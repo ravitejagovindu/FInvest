@@ -64,32 +64,34 @@ def suggestion(ticket):
     return result
 
 
-def performance(acct, daily, nifty):
-    """The account against Nifty, and its drawdown.
+def performance(acct, daily, benchmark, benchmark_name):
+    """The account against its market's benchmark index, and its drawdown.
 
-    acct as the door returns it, its daily rows (oldest first), and the Nifty
-    closes from its first daily date to its last ([{"date", "close"}]).
+    acct as the door returns it, its daily rows (oldest first), and the
+    benchmark closes from its first daily date to its last ([{"date", "close"}]);
+    benchmark_name is the index's name.
     """
     start = acct["start_capital"]
     result = {
         "start_capital": start,
         "value": None,
         "return_pct": None,
-        "nifty_return_pct": None,
+        "benchmark_name": benchmark_name,
+        "benchmark_return_pct": None,
         "curve": [],
         "drawdown_now_pct": None,
         "drawdown_worst_pct": None,
     }
     if not daily:
         return result
-    closes = {row["date"]: row["close"] for row in nifty}
+    closes = {row["date"]: row["close"] for row in benchmark}
     base = closes.get(daily[0]["date"])
     last = closes.get(daily[-1]["date"])
     value = daily[-1]["equity"]
     result["value"] = _money(value)
     result["return_pct"] = _pct(value - start, start)
     if base is not None and last is not None:
-        result["nifty_return_pct"] = _pct(last - base, base)
+        result["benchmark_return_pct"] = _pct(last - base, base)
 
     peak = start  # the start capital is the first peak
     worst = 0.0
@@ -101,7 +103,7 @@ def performance(acct, daily, nifty):
             {
                 "date": row["date"],
                 "account": _money(equity),
-                "nifty": None
+                "benchmark": None
                 if close is None or not base
                 else _money(close / base * start),
             }

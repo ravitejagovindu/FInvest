@@ -40,6 +40,44 @@ def config_costs():
     return dict(markets.market(markets.HOME).settings["costs"])
 
 
+def market_named(name=None):
+    """The market asked for (None means the home market); Invalid(bad_market)
+    for an unknown name."""
+    try:
+        return markets.market(markets.HOME if name is None else name)
+    except ValueError as error:
+        raise Invalid("bad_market", str(error)) from None
+
+
+def market_list():
+    """Every market there is, in the config's order: name, label, currency
+    (code, symbol, grouping, decimals), benchmark name, cost fields (key, label,
+    unit), the label of its restriction chip and whether it has restriction lists."""
+    result = []
+    for name in markets.names():
+        one = markets.market(name)
+        result.append(
+            {
+                "name": one.name,
+                "label": one.label,
+                "currency": {
+                    "code": one.currency["code"],
+                    "symbol": one.currency["symbol"],
+                    "grouping": one.currency["grouping"],
+                    "decimals": one.currency["decimals"],
+                },
+                "benchmark": {"name": one.benchmark["name"]},
+                "cost_fields": [
+                    {"key": f["key"], "label": f["label"], "unit": f["unit"]}
+                    for f in one.cost_fields
+                ],
+                "restriction_label": one.restriction_label,
+                "has_lists": one.has_lists,
+            }
+        )
+    return result
+
+
 def market_today_from(name=markets.HOME):
     """The market's [schedule] today_from: its time (HH:MM) from which today's
     session counts as due."""
@@ -118,10 +156,13 @@ def approved_for_current(row):
     )
 
 
-def _users(conn, strategy_id, user):
-    """The user's own non-backtest accounts running a strategy, by account id."""
+def _users(conn, strategy_id, user, market_name=None):
+    """The user's own non-backtest accounts running a strategy (in one market
+    when market_name is given), by account id."""
     users = []
     for account in own_accounts(conn, user):
+        if market_name is not None and account.market != market_name:
+            continue
         if any(s.strategy_id == strategy_id for s in store.account_strategies(
                 conn, account.account_id)):
             users.append(account)
@@ -161,7 +202,7 @@ def _validation(row):
     }
 
 
-def _strategy_dict(conn, row, user):
+def _strategy_dict(conn, row, user, market_name=None):
     result = _strategy_row(row)
     result["settings_changed"] = _settings_changed(row)
     result["validation"] = _validation(row)
@@ -172,7 +213,7 @@ def _strategy_dict(conn, row, user):
             "mode": a.mode,
             "start_date": a.start_date,
         }
-        for a in _users(conn, row.strategy_id, user)
+        for a in _users(conn, row.strategy_id, user, market_name)
     ]
     return result
 
@@ -189,6 +230,7 @@ def account_dict(conn, row, user, with_strategies=False):
         "mode": row.mode,
         "status": row.status,
         "status_reason": getattr(row, "status_reason", None),
+        "market": row.market,
         "start_date": row.start_date,
         "start_capital": row.start_capital,
         "risk_per_trade_pct": row.risk_per_trade_pct,
@@ -211,7 +253,7 @@ def account_dict(conn, row, user, with_strategies=False):
     if with_strategies:
         strategies = []
         for link in links:
-            stored = store.strategy(conn, link.strategy_id)
+            stored = store.strategy(conn, link.strategy_id, row.market)
             if stored is None:  # attached to a strategy that has no row
                 strategies.append(
                     {
@@ -231,7 +273,7 @@ def account_dict(conn, row, user, with_strategies=False):
                     }
                 )
             else:
-                strategies.append(_strategy_dict(conn, stored, user))
+                strategies.append(_strategy_dict(conn, stored, user, row.market))
         result["strategies"] = strategies
     return result
 
@@ -271,28 +313,32 @@ def daily_values(data_dir, user, account_id, since=None):
         ]
 
 
-def _listed_symbols(data_dir, on_or_before):
+def _listed_symbols(data_dir, on_or_before, market_name):
     """The symbols of the latest complete surveillance snapshot taken on or
-    before a date; empty when there is no date or no such snapshot."""
-    if on_or_before is None:
+    before a date; empty when there is no date or no such snapshot, or when the
+    market has no restriction lists."""
+    if on_or_before is None or not markets.market(market_name).has_lists:
         return frozenset()
-    found = market.surveillance_latest(_market_path(data_dir), on_or_before)
+    found = market.surveillance_latest(_market_path(data_dir, market_name), on_or_before)
     return frozenset() if found is None else found[1]
 
 
 def open_positions(data_dir, user, account_id):
     """Every open position, by symbol, without the unused pending-exit fields,
-    with under_surveillance: true when its symbol is in the latest complete
-    surveillance snapshot taken on or before the account's latest daily date."""
+    with restricted: true when its symbol is in the latest complete
+    surveillance snapshot taken on or before the account's latest daily date
+    (in the account's market)."""
     with connect(data_dir) as conn:
-        _account_row(conn, account_id, user)
+        account = _account_row(conn, account_id, user)
         latest = store.latest_daily(conn, account_id)
-        listed = _listed_symbols(data_dir, None if latest is None else latest.date)
+        listed = _listed_symbols(
+            data_dir, None if latest is None else latest.date, account.market
+        )
         unused = ("pending_exit_shares", "pending_exit_reason")
         result = []
         for row in store.open_positions(conn, account_id):
             item = {k: v for k, v in row._asdict().items() if k not in unused}
-            item["under_surveillance"] = str(row.symbol).strip().upper() in listed
+            item["restricted"] = str(row.symbol).strip().upper() in listed
             result.append(item)
         return result
 
@@ -333,54 +379,61 @@ def suggestions(data_dir, user, account_id):
         return result
 
 
-def strategies(data_dir, user):
-    """Every strategy row, with settings_changed and a count of the user's own
-    accounts using it."""
+def strategies(data_dir, user, market_name=None):
+    """Every strategy row as the market (default home) sees it, with
+    settings_changed and a count of the user's own accounts of that market using
+    it."""
+    the_market = market_named(market_name)
     with connect(data_dir) as conn:
         user_row(conn, user)
         result = []
-        for row in store.strategies(conn):
+        for row in store.strategies(conn, the_market.name):
             item = _strategy_row(row)
             item["settings_changed"] = _settings_changed(row)
             item["validation"] = _validation(row)
-            item["accounts_using"] = len(_users(conn, row.strategy_id, user))
+            item["accounts_using"] = len(_users(conn, row.strategy_id, user, the_market.name))
             result.append(item)
         return result
 
 
-def get_strategy(data_dir, user, strategy_id):
-    """One strategy row, settings_changed, can_validate (active and not approved
-    for its current settings), and the user's own accounts using it."""
+def get_strategy(data_dir, user, strategy_id, market_name=None):
+    """One strategy row as the market (default home) sees it, settings_changed,
+    can_validate (active and not approved for its current settings there), and
+    the user's own accounts of that market using it."""
+    the_market = market_named(market_name)
     with connect(data_dir) as conn:
         user_row(conn, user)
-        row = store.strategy(conn, strategy_id)
+        row = store.strategy(conn, strategy_id, the_market.name)
         if row is None:
             raise NotFound("strategy_not_found", f"no strategy {strategy_id!r}")
-        result = _strategy_dict(conn, row, user)
+        result = _strategy_dict(conn, row, user, the_market.name)
         result["can_validate"] = bool(getattr(row, "active", 1)) and not approved_for_current(row)
         return result
 
 
-def _market_path(data_dir):
-    return market_dir(data_dir) / "market.db"
+def _market_path(data_dir, name=markets.HOME):
+    return market_dir(data_dir, name) / "market.db"
 
 
-def benchmark(data_dir, start, end):
-    """The Nifty 50 index close for each trading day from start to end, both
-    included, oldest first: [{"date", "close"}]. Days with no index bar are left
-    out. Read only, from the market file."""
+def benchmark(data_dir, start, end, market_name=None):
+    """The market's (default home) benchmark index close for each trading day
+    from start to end, both included, oldest first: [{"date", "close"}]. Days
+    with no index bar are left out. Read only, from the market file."""
+    the_market = market_named(market_name)
     try:
         start = date.fromisoformat(str(start)).isoformat()
         end = date.fromisoformat(str(end)).isoformat()
     except ValueError:
         raise Invalid("bad_date", "start and end must be YYYY-MM-DD dates")
-    path = _market_path(data_dir)
+    path = _market_path(data_dir, the_market.name)
     if not path.is_file():
         raise NotFound("no_market", f"there is no market database at {path}")
     if start > end:
         return []
-    symbol = markets.market("india").benchmark["symbol"]
-    bars = market.bars(path, market_dir(data_dir) / "reference", symbol, end, start=start)
+    symbol = the_market.benchmark["symbol"]
+    bars = market.bars(
+        path, market_dir(data_dir, the_market.name) / "reference", symbol, end, start=start
+    )
     return [{"date": bar.trade_date, "close": bar.close} for bar in bars]
 
 
@@ -397,22 +450,23 @@ def expected_through(holidays, now, today_from):
     return day.isoformat()
 
 
-def _expected_through(data_dir):
-    path = _market_path(data_dir)
+def _expected_through(data_dir, the_market):
+    path = _market_path(data_dir, the_market.name)
     if not path.is_file():
         return None
     return expected_through(
-        market.holidays(path), markets.market(markets.HOME).clock.now(), market_today_from()
+        market.holidays(path), the_market.clock.now(), market_today_from(the_market.name)
     )
 
 
-def data_status(data_dir):
+def data_status(data_dir, market_name=None):
     """The latest SUCCESS day of the evening scripts, their newest row, and the
-    latest day whose prices are expected (null without a market file). The
-    home market's (India's) rows."""
+    latest day whose prices are expected (null without a market file), for a
+    market (default home)."""
+    the_market = market_named(market_name)
     with connect(data_dir) as conn:
-        success = store.job_runs(conn, status="SUCCESS", market=markets.HOME)
-        newest = store.job_runs(conn, market=markets.HOME)
+        success = store.job_runs(conn, status="SUCCESS", market=the_market.name)
+        newest = store.job_runs(conn, market=the_market.name)
         return {
             "last_success": None
             if not success
@@ -424,15 +478,17 @@ def data_status(data_dir):
                 "status": newest[0].status,
                 "outcome": newest[0].outcome,
             },
-            "expected_through": _expected_through(data_dir),
+            "expected_through": _expected_through(data_dir, the_market),
         }
 
 
-def cost_defaults(data_dir):
-    """The cost defaults: the eight trading-cost values a new account starts
-    with (the home market's, refreshed from its market file by each pass)."""
+def cost_defaults(data_dir, market_name=None):
+    """The cost defaults: the trading-cost values a new account starts with, as
+    a map of the market's cost keys (the market's, default home, refreshed from
+    its market file by each pass)."""
+    the_market = market_named(market_name)
     with connect(data_dir) as conn:
-        found = store.cost_defaults(conn, markets.HOME)
+        found = store.cost_defaults(conn, the_market.name)
         if found is None:
             raise NotFound("no_cost_defaults", "there are no cost defaults")
         return found
