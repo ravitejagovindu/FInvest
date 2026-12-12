@@ -26,6 +26,7 @@ from pathlib import Path
 
 from core.config import loader
 from core.markets import api as markets
+from core.markets import feeds_contract
 from core.data.accounts import store
 
 from scripts import date_validator
@@ -50,11 +51,12 @@ def _now_text(the_market):
     return now(the_market).isoformat(timespec="seconds")
 
 
-def write_day(conn, day, prices, indexes, index_url, the_market):
+def write_day(conn, day, parts, the_market):
     """Write one day in one transaction, check it, move the seal, commit.
 
-    On any failure nothing is written and DayError is raised. Returns the notes
-    for the job_runs message.
+    parts is the feed's DayParts (core/markets/feeds_contract.py). On any
+    failure nothing is written and DayError is raised. Returns the notes for the
+    job_runs message.
     """
     stamp = now(the_market)
     feeds = the_market.feeds
@@ -62,15 +64,15 @@ def write_day(conn, day, prices, indexes, index_url, the_market):
     try:
         conn.execute("BEGIN IMMEDIATE")
     except sqlite3.Error as exc:
-        raise DayError("INGEST_FAILED", f"cannot write the market database: {exc}") from None
+        raise feeds.DayError("INGEST_FAILED", f"cannot write the market database: {exc}") from None
     try:
         sealed = conn.execute(
             "SELECT sealed_through FROM _guard_seal WHERE tbl = 'market_data_lake'"
         ).fetchone()
         if sealed is None:
-            raise DayError("INGEST_FAILED", "market_data_lake has no seal row")
+            raise feeds.DayError("INGEST_FAILED", "market_data_lake has no seal row")
         if day <= sealed[0]:
-            raise DayError("INGEST_FAILED", f"{day} is at or before the seal {sealed[0]}")
+            raise feeds.DayError("INGEST_FAILED", f"{day} is at or before the seal {sealed[0]}")
         conn.executemany(
             "INSERT INTO market_data_lake (symbol, trade_date, open_raw, high_raw, "
             "low_raw, close_raw, volume_raw, exchange, source, loaded_at) "
@@ -78,7 +80,7 @@ def write_day(conn, day, prices, indexes, index_url, the_market):
             [
                 (r["symbol"], day, r["open"], r["high"], r["low"], r["close"],
                  r["volume"], feeds.EXCHANGE, feeds.PRICE_SOURCE, loaded_at)
-                for r in prices["eq"]
+                for r in parts.tradable
             ],
         )
         conn.executemany(
@@ -86,8 +88,9 @@ def write_day(conn, day, prices, indexes, index_url, the_market):
             "low_raw, close_raw, volume_raw, exchange, source, loaded_at) "
             "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             [
-                (s, day, *values, 0, feeds.EXCHANGE, index_url, loaded_at)
-                for s, values in indexes.items()
+                (r["symbol"], day, r["open"], r["high"], r["low"], r["close"],
+                 r.get("volume") or 0, feeds.EXCHANGE, parts.index_source, loaded_at)
+                for r in parts.indexes
             ],
         )
         conn.executemany(
@@ -95,13 +98,13 @@ def write_day(conn, day, prices, indexes, index_url, the_market):
             "high_raw, low_raw, close_raw, prev_close, volume_raw, trades, traded_value, "
             "source_file) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             [
-                (r["symbol"], day, r["series"], r["isin"], r["open"], r["high"],
-                 r["low"], r["close"], r["prev_close"], r["volume"], r["trades"],
-                 r["traded_value"], prices["file"])
-                for r in prices["non_eq"]
+                (r["symbol"], day, r["label"], r.get("isin"), r["open"], r["high"],
+                 r["low"], r["close"], r.get("prev_close"), r["volume"], r.get("trades"),
+                 r.get("traded_value"), parts.source)
+                for r in parts.restricted
             ],
         )
-        notes = _check_day(conn, day, prices, the_market)
+        notes = _check_day(conn, day, parts, the_market)
         conn.execute(
             "UPDATE _guard_seal SET sealed_through = ?, sealed_at = ? "
             "WHERE tbl IN ('market_data_lake', 'market_data_non_eq')",
@@ -111,7 +114,7 @@ def write_day(conn, day, prices, indexes, index_url, the_market):
         return notes
     except sqlite3.Error as exc:
         _rollback(conn)
-        raise DayError("INGEST_FAILED", f"database error: {exc}") from None
+        raise feeds.DayError("INGEST_FAILED", f"database error: {exc}") from None
     except BaseException:
         _rollback(conn)
         raise
@@ -122,38 +125,55 @@ def _rollback(conn):
         conn.execute("ROLLBACK")
 
 
-def _check_day(conn, day, prices, the_market):
-    """The 5.4 checks on the rows just written. Returns the non-blocking notes."""
-    names = tuple(the_market.feeds.INDEX_SYMBOLS)
-    restricted = tuple(the_market.restricted_series)
+def load_one_day(conn, fetcher, day, the_market):
+    """Download one day through the market's feed and write it (write_day).
+
+    Returns (parts, notes). Raises the feed's DayError.
+    """
+    parts = the_market.feeds.download_day(fetcher, day)
+    reason = feeds_contract.refusal(parts)
+    if reason is not None:
+        raise the_market.feeds.DayError("INGEST_FAILED", f"the feed gave a bad day: {reason}")
+    return parts, write_day(conn, day, parts, the_market)
+
+
+def _check_day(conn, day, parts, the_market):
+    """The checks on the rows just written: the general ones here, then the
+    market's own (its feed's checks). Returns the non-blocking notes."""
+    feeds = the_market.feeds
+    names = tuple(row["symbol"] for row in parts.indexes)
     marks = ",".join("?" for _ in names)
 
     def one(sql, *args):
         return conn.execute(sql, args).fetchone()[0]
 
     failures = []
-    eq = one(
+    stored = one(
         "SELECT COUNT(*) FROM market_data_lake WHERE trade_date = ? "
         f"AND symbol NOT IN ({marks})",
         day,
         *names,
     )
-    if eq != len(prices["eq"]):
-        failures.append(f"EQ rows {eq}, file {len(prices['eq'])}")
-    if eq == 0:
-        failures.append("no EQ rows")
-    for series in the_market.feeds.NON_EQ_SERIES:
-        wanted = sum(1 for r in prices["non_eq"] if r["series"] == series)
-        stored = one(
-            "SELECT COUNT(*) FROM market_data_non_eq WHERE trade_date = ? AND series = ?",
-            day,
-            series,
-        )
-        if stored != wanted:
-            failures.append(f"{series} rows {stored}, file {wanted}")
+    if stored != len(parts.tradable):
+        failures.append(f"tradable rows {stored}, file {len(parts.tradable)}")
+    if stored == 0:
+        failures.append("no tradable rows")
+    wanted = {}
+    for row in parts.restricted:
+        wanted[row["label"]] = wanted.get(row["label"], 0) + 1
+    found = dict(
+        conn.execute(
+            "SELECT series, COUNT(*) FROM market_data_non_eq WHERE trade_date = ? "
+            "GROUP BY series",
+            (day,),
+        ).fetchall()
+    )
+    for label in sorted(set(wanted) | set(found)):
+        if found.get(label, 0) != wanted.get(label, 0):
+            failures.append(f"{label} rows {found.get(label, 0)}, file {wanted.get(label, 0)}")
     total = one("SELECT COUNT(*) FROM market_data_non_eq WHERE trade_date = ?", day)
-    if total != len(prices["non_eq"]):
-        failures.append(f"non-EQ rows {total}, file {len(prices['non_eq'])}")
+    if total != len(parts.restricted):
+        failures.append(f"restricted rows {total}, file {len(parts.restricted)}")
     for symbol in names:
         close = conn.execute(
             "SELECT close_raw FROM market_data_lake WHERE symbol = ? AND trade_date = ?",
@@ -161,15 +181,6 @@ def _check_day(conn, day, prices, the_market):
         ).fetchone()
         if close is None or not close[0] > 0:
             failures.append(f"{symbol} has no positive close")
-    both = one(
-        "SELECT COUNT(*) FROM market_data_lake l JOIN market_data_non_eq n "
-        "ON n.symbol = l.symbol AND n.trade_date = l.trade_date "
-        f"WHERE l.trade_date = ? AND n.series IN ({','.join('?' for _ in restricted)})",
-        day,
-        *restricted,
-    )
-    if both:
-        failures.append(f"{both} symbols are both EQ and {'/'.join(restricted)}")
     for table in ("market_data_lake", "market_data_non_eq"):
         bad = one(
             f"SELECT COUNT(*) FROM {table} WHERE trade_date = ? AND NOT "
@@ -178,9 +189,6 @@ def _check_day(conn, day, prices, the_market):
         )
         if bad:
             failures.append(f"{bad} rows in {table} without positive prices")
-    if failures:
-        raise DayError("CHECK_FAILED", "; ".join(failures))
-    notes = []
     previous = one(
         f"SELECT COUNT(*) FROM market_data_lake WHERE symbol NOT IN ({marks}) "
         "AND trade_date = (SELECT MAX(trade_date) FROM market_data_lake "
@@ -188,9 +196,11 @@ def _check_day(conn, day, prices, the_market):
         *names,
         day,
     )
-    if previous and not 0.80 <= eq / previous <= 1.25:
-        notes.append(f"EQ count {eq} against {previous} the session before")
-    return notes
+    problems, notes = feeds.checks(parts, {"tradable": previous or None})
+    failures.extend(problems)
+    if failures:
+        raise feeds.DayError("CHECK_FAILED", "; ".join(failures))
+    return list(notes)
 
 
 # ------------------------------------------------------- corporate actions
@@ -198,15 +208,19 @@ def _check_day(conn, day, prices, the_market):
 def load_actions(conn, wanted, the_market):
     """Insert the actions the feed returned that are not stored yet.
 
-    wanted is {(symbol, ex_date, action_type): (numerator, denominator, note)}.
-    Returns (new, differing): the rows inserted, and the stored actions whose
+    wanted is the feed's list of action rows (symbol, ex_date, action_type,
+    numerator, denominator, note). Returns (new, differing): the rows inserted, and the stored actions whose
     ratios or note differ from the list (left unchanged).
     """
     new = differing = 0
     stamp = _now_text(the_market)
     conn.execute("BEGIN IMMEDIATE")
     try:
-        for (symbol, ex_date, kind), (numerator, denominator, note) in wanted.items():
+        for action in wanted:
+            symbol, ex_date, kind = action["symbol"], action["ex_date"], action["action_type"]
+            numerator, denominator, note = (
+                action["numerator"], action["denominator"], action["note"]
+            )
             stored = conn.execute(
                 "SELECT ratio_numerator, ratio_denominator, notes FROM corporate_actions_log "
                 "WHERE symbol = ? AND ex_date = ? AND action_type = ?",
@@ -370,8 +384,7 @@ def _load_days(accounts, market, cfg, requested, sealed, fetcher, loaded, the_ma
                 time.sleep(cfg["retry_wait_minutes"] * 60)
                 store.update_job_run(accounts, row_id, retries=attempt)
             try:
-                prices, indexes, index_url = the_market.feeds.download_day(fetcher, day)
-                notes = write_day(market, day, prices, indexes, index_url, the_market)
+                parts, notes = load_one_day(market, fetcher, day, the_market)
                 failure = None
                 break
             except the_market.feeds.DayError as exc:
@@ -392,8 +405,8 @@ def _load_days(accounts, market, cfg, requested, sealed, fetcher, loaded, the_ma
             log(f"{day}: FAILED ({failure.cause}): {failure}")
             return 1
         message = (
-            f"loaded {len(prices['eq'])} EQ and {len(prices['non_eq'])} non-EQ rows "
-            f"from {prices['file']}"
+            f"loaded {len(parts.tradable)} tradable and {len(parts.restricted)} restricted rows "
+            f"from {parts.source}"
         )
         if notes:
             message += "; " + "; ".join(notes)

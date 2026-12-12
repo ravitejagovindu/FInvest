@@ -19,6 +19,9 @@ import urllib.request
 import zipfile
 from datetime import date, datetime, timedelta
 
+from ..feeds_contract import DayParts
+from . import restricted as _restricted
+
 _USER_AGENT = (
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
     "(KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
@@ -179,7 +182,8 @@ def price_urls(day):
 
 
 def download_day(fetcher, day):
-    """The parsed price file, the index rows and the index file address of a day.
+    """The day's feeds-contract parts (tradable, restricted and index rows, and
+    the price file and index file they came from).
 
     Raises DayError(FILE_NOT_PUBLISHED) when every address had no file for the
     date, DayError(INGEST_FAILED) on a network error or a refused file.
@@ -221,7 +225,63 @@ def download_day(fetcher, day):
         raise DayError("FILE_NOT_PUBLISHED", f"the index file is not for {day}") from None
     except ParseError as exc:
         raise DayError("INGEST_FAILED", f"{url}: {exc}") from None
-    return prices, indexes, url
+    return _day_parts(prices, indexes, url)
+
+
+def _day_parts(prices, indexes, index_url):
+    """The day as the feeds contract's parts: the EQ rows are the tradable ones,
+    the BE, BZ and BL rows the restricted ones (their series is their label), the
+    index rows the Nifty 50 and India VIX."""
+    return DayParts(
+        tradable=[
+            {key: row[key] for key in ("symbol", "open", "high", "low", "close", "volume")}
+            for row in prices["eq"]
+        ],
+        restricted=[
+            {
+                "symbol": row["symbol"],
+                "label": row["series"],
+                "open": row["open"],
+                "high": row["high"],
+                "low": row["low"],
+                "close": row["close"],
+                "volume": row["volume"],
+                "isin": row["isin"],
+                "prev_close": row["prev_close"],
+                "trades": row["trades"],
+                "traded_value": row["traded_value"],
+            }
+            for row in prices["non_eq"]
+        ],
+        indexes=[
+            {"symbol": symbol, "open": o, "high": h, "low": l, "close": c}
+            for symbol, (o, h, l, c) in indexes.items()
+        ],
+        source=prices["file"],
+        index_source=index_url,
+    )
+
+
+def checks(parts, previous):
+    """India's own verdict on a day: (problems, notes).
+
+    A problem: a symbol that is both an EQ stock and in a restricted series
+    (BE or BZ). A note: the EQ count is not within 0.80 to 1.25 of the session
+    before. previous is {"tradable": the EQ row count of the session before, or None}.
+    """
+    problems, notes = [], []
+    traded = {row["symbol"] for row in parts.tradable}
+    both = sum(
+        1
+        for row in parts.restricted
+        if row["label"] in _restricted.SERIES and row["symbol"] in traded
+    )
+    if both:
+        problems.append(f"{both} symbols are both EQ and {'/'.join(_restricted.SERIES)}")
+    count, before = len(parts.tradable), previous.get("tradable")
+    if before and not 0.80 <= count / before <= 1.25:
+        notes.append(f"EQ count {count} against {before} the session before")
+    return problems, notes
 
 
 # ------------------------------------------------------------------ parsing
@@ -495,7 +555,8 @@ def _fetch_actions(fetcher, first, last):
 
 def corporate_actions(fetcher, first, last):
     """The corporate actions from first to last (ISO dates, both included) as
-    {(symbol, ex_date, action_type): (numerator, denominator, note)}.
+    the contract's rows: dicts with symbol, ex_date, action_type, numerator,
+    denominator and note.
 
     Raises FetchError when the list cannot be read.
     """
@@ -514,7 +575,17 @@ def corporate_actions(fetcher, first, last):
             wanted.setdefault(
                 (symbol, ex_date.date().isoformat(), kind), (numerator, denominator, note)
             )
-    return wanted
+    return [
+        {
+            "symbol": symbol,
+            "ex_date": ex_date,
+            "action_type": kind,
+            "numerator": numerator,
+            "denominator": denominator,
+            "note": note,
+        }
+        for (symbol, ex_date, kind), (numerator, denominator, note) in wanted.items()
+    ]
 
 
 # -------------------------------------------------------------- holidays

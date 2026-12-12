@@ -11,6 +11,8 @@ import tomllib
 from pathlib import Path
 from types import MappingProxyType, SimpleNamespace
 
+from . import feeds_contract
+
 # The pieces a market folder's api.py must have.
 CONTRACT = (
     "NAME", "LABEL", "FOLDER", "settings", "clock", "benchmark", "buy_cost", "sell_cost",
@@ -107,6 +109,22 @@ def _build(name, package):
         raise MarketConfigError(
             f"market {name}: CURRENCY needs code, symbol, grouping (indian or western) and decimals"
         )
+    unit = module.TURNOVER_UNIT
+    if (
+        not isinstance(unit, dict)
+        or set(unit) != {"name", "size"}
+        or not isinstance(unit["name"], str)
+        or not unit["name"]
+        or isinstance(unit["size"], bool)
+        or not isinstance(unit["size"], int)
+        or unit["size"] < 1
+    ):
+        raise MarketConfigError(
+            f"market {name}: TURNOVER_UNIT must be {{'name': a text, 'size': a whole number of 1 or more}}"
+        )
+    unfit = feeds_contract.missing(module.feeds)
+    if unfit:
+        raise MarketConfigError(f"market {name}: its feed lacks {', '.join(unfit)}")
     lists = tuple(module.SURVEILLANCE_LISTS)
     return _Market(
         name=name,
@@ -125,7 +143,7 @@ def _build(name, package):
         has_lists=bool(lists),
         restriction_label=module.RESTRICTION_LABEL,
         currency=MappingProxyType(dict(currency)),
-        turnover_unit=module.TURNOVER_UNIT,
+        turnover_unit=MappingProxyType(dict(unit)),
     )
 
 
