@@ -9,7 +9,12 @@ one day (the same function). A day at or before the seal is skipped, so a run
 that was stopped is resumed by running it again. A day with no file published is
 taken as a day without a session and skipped. The seal only moves forward, so a
 skipped day is not loaded later. Holds the market's pass lock for the whole run.
-Writes only the market database: no job_runs rows, and no corporate actions.
+Writes only the market database: no job_runs rows. Before any price day is
+sealed it loads the market's corporate actions for the whole range, in
+month-long pieces, with the daily ingestor's own function (same table, same
+handling of new, identical and differing rows); when that fails nothing is
+sealed and the run exits 1. At the end it lists, by date, every day loaded,
+every day skipped as not published and every day that failed.
 
 Refuses (exit 2) a market that is not created (see create_market_data), a --to
 after the market's latest finished trading day, and a --from after --to.
@@ -29,7 +34,7 @@ from core.config import loader
 from core.data.accounts import api as accounts_api
 from core.markets import api as markets
 from scripts import date_validator
-from scripts.daily_ingestor import due_dates, load_one_day, log
+from scripts.daily_ingestor import due_dates, load_actions, load_one_day, log
 
 
 def latest_finished_day(conn, the_market):
@@ -51,9 +56,47 @@ def _seal(conn):
     return None if row is None else row[0]
 
 
+def month_pieces(first, last):
+    """(first, last) ISO dates of each calendar month of the range, the first and
+    last pieces cut to the range."""
+    start, end = date.fromisoformat(first), date.fromisoformat(last)
+    pieces = []
+    while start <= end:
+        month_end = (start.replace(day=28) + timedelta(days=4)).replace(day=1) - timedelta(days=1)
+        stop = min(month_end, end)
+        pieces.append((start.isoformat(), stop.isoformat()))
+        start = stop + timedelta(days=1)
+    return pieces
+
+
+def fill_actions(conn, first, last, fetcher, the_market):
+    """Store the market's corporate actions of the range. Returns True when all
+    pieces are in, False (after logging why) when one could not be read."""
+    new_total = differing_total = 0
+    for piece_first, piece_last in month_pieces(first, last):
+        try:
+            wanted = the_market.feeds.corporate_actions(fetcher, piece_first, piece_last)
+            new, differing = load_actions(conn, wanted, the_market)
+        except Exception as exc:
+            log(f"corporate actions {piece_first} to {piece_last}: FAILED: {exc}")
+            return False
+        new_total += new
+        differing_total += differing
+        line = f"corporate actions {piece_first} to {piece_last}: {len(wanted)} listed, {new} new"
+        if differing:
+            line += f", {differing} already stored with other values (unchanged)"
+        log(line)
+    log(f"corporate actions {first} to {last}: {new_total} new in all"
+        + (f", {differing_total} differing (unchanged)" if differing_total else ""))
+    return True
+
+
 def fill(conn, first, last, fetcher, cfg, the_market):
     """Load each day from first to last. Returns (exit code, days loaded)."""
     loaded = 0
+    loaded_days = []
+    skipped = []
+    failed = []
     for day in due_dates((date.fromisoformat(first) - timedelta(days=1)).isoformat(),
                          last, "23:59", "00:00"):
         sealed = _seal(conn)
@@ -81,14 +124,20 @@ def fill(conn, first, last, fetcher, cfg, the_market):
                 failure = the_market.feeds.DayError("INGEST_FAILED", f"{type(exc).__name__}: {exc}")
         if failure is not None and failure.cause == "FILE_NOT_PUBLISHED":
             log(f"{day}: no file, taken as no session ({failure})")
+            skipped.append(day)
             continue
         if failure is not None:
             log(f"{day}: FAILED ({failure.cause}): {failure}")
-            return 1, loaded
+            failed.append(day)
+            break
         loaded += 1
+        loaded_days.append(day)
         line = f"{day}: loaded {len(parts.tradable)} tradable and {len(parts.restricted)} restricted rows"
         log(line + ("; " + "; ".join(notes) if notes else ""))
-    return 0, loaded
+    log("days loaded: " + (", ".join(loaded_days) or "none"))
+    log("days skipped as not published: " + (", ".join(skipped) or "none"))
+    log("days failed: " + (", ".join(failed) or "none"))
+    return (1 if failed else 0), loaded
 
 
 def main(argv=None):
@@ -135,6 +184,11 @@ def main(argv=None):
             log(f"cannot start: --to {last} is after the latest finished trading day {newest}")
             return 2
         fetcher = the_market.feeds.Fetcher(cfg["download_pause_seconds"], cfg["download_tries"])
+        if not fill_actions(conn, first, last, fetcher, the_market):
+            log("days loaded: none")
+            log("days skipped as not published: none")
+            log("days failed: none (the corporate actions failed, so no price day was loaded)")
+            return 1
         code, loaded = fill(conn, first, last, fetcher, cfg, the_market)
         log(f"{the_market.name}: {loaded} days loaded, sealed through {_seal(conn)}")
         return code
