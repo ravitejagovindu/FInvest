@@ -13,6 +13,25 @@ ATR_UNAVAILABLE = "ATR_UNAVAILABLE"
 # new_stop is None when the live stop does not change.
 Step = namedtuple("Step", "new_stop state flags")
 
+# A new position's stop price and its distance below the close.
+InitialStop = namedtuple("InitialStop", "price distance")
+
+
+def _trailing_initial_stop(params, close, bars):
+    atr = indicators.atr(
+        [bar.high for bar in bars],
+        [bar.low for bar in bars],
+        [bar.close for bar in bars],
+        params["atr_period"],
+    )
+    if atr is None:
+        return None
+    distance = max(params["atr_mult"] * atr, params["floor_pct"] / 100 * close)
+    price = close - distance
+    if not price > 0:
+        return None
+    return InitialStop(price, distance)
+
 
 def _trailing_initial_state(entry_price):
     return {"highest_close": entry_price}

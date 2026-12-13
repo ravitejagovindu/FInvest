@@ -11,7 +11,6 @@ from core.util.indicators import api as indicators
 from .config import EXIT, PARAMS
 
 Momentum = namedtuple("Momentum", "ret vol score")
-Stop = namedtuple("Stop", "price distance")
 
 
 def history(bars, window_start):
@@ -60,13 +59,3 @@ def average_true_range(bars):
         [bar.close for bar in bars],
         EXIT["params"]["atr_period"],
     )
-
-
-def initial_stop(close, atr):
-    """The stop and its distance below the close, or None if it is not above 0."""
-    params = EXIT["params"]
-    distance = max(params["atr_mult"] * atr, params["floor_pct"] / 100 * close)
-    price = close - distance
-    if not price > 0:
-        return None
-    return Stop(price, distance)

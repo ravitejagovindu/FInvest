@@ -4,10 +4,11 @@ import json
 from collections import namedtuple
 
 from core.data.market import reader
+from core.util.exits import api as exits
 from core.util.universe import api as universe_rules
 
 from . import candidate, ranking
-from .config import PARAMS
+from .config import EXIT, PARAMS
 from .signal_day import is_signal_day
 
 # How far back each stock's bars are read, in calendar days.
@@ -63,13 +64,11 @@ def _entry(symbol, seen, turnover_unit_size):
     momentum = candidate.momentum(seen.closes)
     if momentum is None:
         return None
-    atr = candidate.average_true_range(seen.bars)
-    if atr is None:
-        return None
     close = seen.closes[-1]
-    stop = candidate.initial_stop(close, atr)
+    stop = exits.initial_stop(EXIT["rule"], EXIT["params"], close, seen.bars)
     if stop is None:
         return None
+    atr = candidate.average_true_range(seen.bars)
     adtv = universe_rules.adtv(
         [bar.close_raw for bar in seen.bars],
         [bar.volume_raw for bar in seen.bars],
