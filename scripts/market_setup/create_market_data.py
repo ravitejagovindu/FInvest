@@ -5,8 +5,8 @@ python -m scripts.market_setup.create_market_data --market <name>
 
 Works for any valid market name (core.markets.api.valid_name), enabled or not,
 with or without a source. Makes <live folder>/<name>/market.db with the schema of
-core/data/market/schema.py (every table, index and trigger of a market's
-database, the day seals starting before any trading day), the reference lists
+core/data/market/schema.py (the tables, indexes and triggers FInvest uses,
+the day seals starting before any trading day), the reference lists
 funds.csv, sectors.csv and symbol_links.csv with their headers and no rows, and
 the folder <backtest folder>/<name>. A market whose market.db exists is
 left exactly as it is, and the script says so. The backtest accounts file of a
