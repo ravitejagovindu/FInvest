@@ -1,4 +1,4 @@
-"""Gate: the window's return beats the Nifty 50 index over the same sessions."""
+"""Gate: the window's return beats the market's benchmark index over the same sessions."""
 
 from . import marks as config_marks
 

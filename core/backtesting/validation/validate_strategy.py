@@ -46,7 +46,8 @@ def validate_strategy(strategy_id, backtest_dir, live_dir, runs=None, config_pat
     market in the live file.
 
     runs is the number of random-baseline runs; by default the config's
-    [validation] random_runs. The gates' pass marks come from the same section.
+    [validation] random_runs. The gates' pass marks come from the same section
+    and the market's own [validation] section.
 
     Returns {"strategy_id", "version", "verdict", "figures"}. Raises
     CannotStart for an unknown strategy, a missing folder or file, a validation
@@ -62,11 +63,11 @@ def validate_strategy(strategy_id, backtest_dir, live_dir, runs=None, config_pat
         config = _config(config_path)
     except loader.ConfigError as error:
         raise CannotStart(f"the config cannot be read: {error}") from None
-    marks = dict(config["validation"])  # the gates' pass marks
     try:
         the_market = markets.market(market_name)
     except ValueError as error:
         raise CannotStart(str(error)) from None
+    marks = _marks(config, the_market)  # the gates' pass marks
     live_costs = dict(the_market.settings["costs"])  # only used to upgrade the live accounts layout
     if runs is None:
         runs = marks["random_runs"]
@@ -198,6 +199,11 @@ def _validate(strategy_id, strategy, backtest_dir, live_dir, runs, marks, live_c
             conn, strategy_id, version, verdict, figures, market=the_market.name
         )
     return {"strategy_id": strategy_id, "version": version, "verdict": verdict, "figures": figures}
+
+
+def _marks(config, the_market):
+    """The gates' pass marks: the config's [validation] section and the market's."""
+    return {**config["validation"], **the_market.settings["validation"]}
 
 
 def _config(config_path):
