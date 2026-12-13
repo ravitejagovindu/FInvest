@@ -64,47 +64,6 @@ def suggestion(ticket):
     return result
 
 
-def performance(acct, daily, benchmark, benchmark_name, figures):
-    """The account against its market's benchmark index, with its own figures.
-
-    acct as the door returns it, its daily rows (oldest first), and the
-    benchmark closes from its first daily date to its last ([{"date", "close"}]);
-    benchmark_name is the index's name; figures are the account's own
-    performance figures as the door returns them (door.account_performance).
-    """
-    start = acct["start_capital"]
-    result = {
-        "start_capital": start,
-        "value": figures["value"],
-        "return_pct": figures["return_pct"],
-        "benchmark_name": benchmark_name,
-        "benchmark_return_pct": None,
-        "curve": [],
-        "drawdown_now_pct": figures["drawdown_now_pct"],
-        "drawdown_worst_pct": figures["drawdown_worst_pct"],
-    }
-    if not daily:
-        return result
-    closes = {row["date"]: row["close"] for row in benchmark}
-    base = closes.get(daily[0]["date"])
-    last = closes.get(daily[-1]["date"])
-    if base is not None and last is not None:
-        result["benchmark_return_pct"] = _pct(last - base, base)
-
-    for row in daily:
-        close = closes.get(row["date"])
-        result["curve"].append(
-            {
-                "date": row["date"],
-                "account": _money(row["equity"]),
-                "benchmark": None
-                if close is None or not base
-                else _money(close / base * start),
-            }
-        )
-    return result
-
-
 def trade(row):
     result = dict(row)
     entry, exit_ = row.get("entry_price"), row.get("exit_price")

@@ -282,17 +282,7 @@ def daily_values(account_id: str, since: Optional[str] = None,
 
 @app.get("/accounts/{account_id}/performance")
 def performance(account_id: str, user: dict = Depends(current_user)):
-    acct = door.get_account(DATA_DIR, user, account_id)
-    daily = door.daily_values(DATA_DIR, user, account_id)
-    benchmark = []
-    if daily:
-        benchmark = door.benchmark(
-            DATA_DIR, daily[0]["date"], daily[-1]["date"], acct["market"]
-        )
-    figures = door.account_performance(DATA_DIR, user, account_id)
-    return computed.performance(
-        acct, daily, benchmark, door.market_named(acct["market"]).benchmark["name"], figures
-    )
+    return door.account_performance(DATA_DIR, user, account_id)
 
 
 @app.get("/accounts/{account_id}/positions")
