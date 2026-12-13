@@ -98,7 +98,7 @@ fun PositionPage(vm: AppViewModel, positionId: String, onBack: () -> Unit) {
             Triple("Stop price", Format.price(p.currentStop, cur), c.text),
             Triple("Value if stop hit", Format.money(Figures.valueIfStopped(p), cur), c.text),
             Triple("Change if stop hit", Format.signedMoney(change, cur), if (change >= 0) c.gain else c.loss),
-            Triple("Risk", riskPct?.let { "${Format.plainPct(it)} of account" } ?: Format.DASH, c.text),
+            Triple("Risk from today", riskPct?.let { "${Format.plainPct(it)} of account" } ?: Format.DASH, c.text),
         )
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             facts.chunked(2).forEach { pair ->

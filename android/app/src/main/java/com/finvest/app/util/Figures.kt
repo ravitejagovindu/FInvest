@@ -127,12 +127,12 @@ object Figures {
 
         return listOf(
             Limit(
-                "Risk per trade",
+                "Risk per trade (from entry)",
                 Format.plainPct(largestRisk),
                 Format.limitPct(account.riskPerTradePct),
                 ratio(largestRisk, account.riskPerTradePct),
-                if (value == null) "Largest risk on one position"
-                else "Largest on one position · at most ${Format.money(value * account.riskPerTradePct / 100, currency)} a trade",
+                if (value == null) "Largest risk from today on one position"
+                else "Largest from today on one position · at most ${Format.money(value * account.riskPerTradePct / 100, currency)} a trade",
             ),
             Limit(
                 "Maximum holdings",
@@ -142,7 +142,7 @@ object Figures {
                 "${max(0, account.maxPositions - open)} free",
             ),
             Limit(
-                "Maximum total risk",
+                "Maximum total risk (from entry)",
                 Format.plainPct(riskUsed),
                 Format.limitPct(account.maxTotalRiskPct),
                 ratio(riskUsed, account.maxTotalRiskPct),

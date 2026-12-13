@@ -216,9 +216,9 @@ fun NewAccountScreen(vm: AppViewModel, onBack: () -> Unit, onMarketSetup: () -> 
                     2 -> {
                         StepTitle("Risk limits")
                         Text("Pre-filled with the standard settings.", style = FType.label.copy(fontWeight = FontWeight.Medium), color = c.muted)
-                        LabeledField("Risk per trade", risk, { risk = it }, unit = "%", keyboard = KeyboardType.Decimal)
+                        LabeledField("Risk per trade (from entry)", risk, { risk = it }, unit = "%", keyboard = KeyboardType.Decimal)
                         LabeledField("Maximum holdings", hold, { hold = it }, unit = "stocks", keyboard = KeyboardType.Number)
-                        LabeledField("Maximum total risk", total, { total = it }, unit = "%", keyboard = KeyboardType.Decimal)
+                        LabeledField("Maximum total risk (from entry)", total, { total = it }, unit = "%", keyboard = KeyboardType.Decimal)
                         LabeledField("Maximum in one sector", sector, { sector = it }, unit = "%", keyboard = KeyboardType.Decimal)
                     }
                     3 -> {
@@ -271,9 +271,9 @@ fun NewAccountScreen(vm: AppViewModel, onBack: () -> Unit, onMarketSetup: () -> 
                             ReviewRow("Name", name.trim())
                             ReviewRow("Type", "Paper")
                             ReviewRow("Starting money", Format.money(num(money) ?: 0.0, cur))
-                            ReviewRow("Risk per trade", "${risk.trim()}%")
+                            ReviewRow("Risk per trade (from entry)", "${risk.trim()}%")
                             ReviewRow("Maximum holdings", hold.trim())
-                            ReviewRow("Maximum total risk", "${total.trim()}%")
+                            ReviewRow("Maximum total risk (from entry)", "${total.trim()}%")
                             ReviewRow("Maximum in one sector", "${sector.trim()}%")
                             ReviewRow("Costs", costsWords(chosenCosts, defaults, fields))
                             ReviewRow("Strategy", chosen?.name ?: Format.DASH)

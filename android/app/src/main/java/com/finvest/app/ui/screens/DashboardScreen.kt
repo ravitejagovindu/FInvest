@@ -194,7 +194,7 @@ private fun PortfolioCard(data: AppData, onPositions: (Int) -> Unit) {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     SmallStat("Value now", Format.money(open.valueNow, cur), Modifier.weight(1f))
                     SmallStat("If stops hit", Format.money(open.valueIfStopsHit, cur), Modifier.weight(1f))
-                    SmallStat("Risk", account.riskUsedPct?.let(Format::plainPct) ?: Format.DASH, Modifier.weight(1f))
+                    SmallStat("Risk from entry", account.riskUsedPct?.let(Format::plainPct) ?: Format.DASH, Modifier.weight(1f))
                 }
             }
         }
