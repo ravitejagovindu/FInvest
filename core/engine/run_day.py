@@ -2,7 +2,7 @@
 
 from core.data.market import reader
 
-from .admission import admission_order, admit, stock_name
+from .admission import admission_order, admit
 from .fills import fill_ticket
 from .stepping import step_position
 
@@ -44,10 +44,10 @@ def run_day(
 
     # Yesterday's tickets, at today's open, sized on yesterday's closing equity.
     equity = cash + _holdings(positions)
-    held = {stock_name(ref_dir, p["symbol"]) for p in positions}
+    held = {reader.newest_name(ref_dir, p["symbol"]) for p in positions}
     filled = []
     for ticket in admission_order(tickets):
-        name = stock_name(ref_dir, ticket["symbol"])
+        name = reader.newest_name(ref_dir, ticket["symbol"])
         filling = fill_ticket(
             ticket,
             as_of,
