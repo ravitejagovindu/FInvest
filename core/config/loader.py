@@ -1,48 +1,34 @@
 """Read and strictly validate the shared config file."""
 
-import math
-import tomllib
-from types import MappingProxyType
+from . import checks
 
 
 class ConfigError(ValueError):
     """The config file cannot be read or holds something that is not allowed."""
 
 
-# Each rule is (type, allowed range in words, range test).
-_PCT = (float, "from 0 to 100 inclusive", lambda v: 0 <= v <= 100)
-_PCT_ABOVE_ZERO = (float, "above 0 and at most 100", lambda v: 0 < v <= 100)
-_INR = (float, "0 or more", lambda v: v >= 0)
-_ABOVE_ZERO = (float, "above 0", lambda v: v > 0)
-_COUNT = (int, "a whole number of 1 or more", lambda v: v >= 1)
-_COUNT_OR_ZERO = (int, "a whole number of 0 or more", lambda v: v >= 0)
-_NUMBER = (float, "any number", lambda v: True)
-_BOOL = (bool, "true or false", lambda v: True)
-
-
 _SCHEMA = {
     "execution": {
-        "entry_slippage_pct": _PCT,
-        "exit_slippage_pct": _PCT,
-        "max_entry_gap_up_pct": _PCT_ABOVE_ZERO,
+        "entry_slippage_pct": checks.PCT,
+        "exit_slippage_pct": checks.PCT,
+        "max_entry_gap_up_pct": checks.PCT_ABOVE_ZERO,
     },
     "engine": {
-        "stale_exit_sessions": _COUNT,
+        "stale_exit_sessions": checks.COUNT,
     },
     "ingestor": {
-        "retry_wait_minutes": _INR,
-        "max_retries": _COUNT_OR_ZERO,
-        "download_pause_seconds": _INR,
-        "download_tries": _COUNT,
+        "retry_wait_minutes": checks.NOT_NEGATIVE,
+        "max_retries": checks.COUNT_OR_ZERO,
+        "download_pause_seconds": checks.NOT_NEGATIVE,
+        "download_tries": checks.COUNT,
     },
     "validation": {
-        "min_trades": _COUNT,
-        "min_expectancy_inr": _NUMBER,
-        "min_profit_factor": _ABOVE_ZERO,
-        "max_drawdown_pct": _PCT_ABOVE_ZERO,
-        "min_alpha_pct": _NUMBER,
-        "min_random_beaten_pct": _PCT,
-        "random_runs": _COUNT,
+        "min_trades": checks.COUNT,
+        "min_profit_factor": checks.ABOVE_ZERO,
+        "max_drawdown_pct": checks.PCT_ABOVE_ZERO,
+        "min_alpha_pct": checks.NUMBER,
+        "min_random_beaten_pct": checks.PCT,
+        "random_runs": checks.COUNT,
     },
 }
 
@@ -53,59 +39,4 @@ def load(path):
     Raises ConfigError if the file is missing, is not valid TOML, or does not
     hold exactly the expected sections and keys with allowed values.
     """
-    try:
-        with open(path, "rb") as file:
-            data = tomllib.load(file)
-    except OSError as error:
-        raise ConfigError(f"{path}: cannot read the file: {error}") from error
-    except ValueError as error:  # bad TOML or bad UTF-8
-        raise ConfigError(f"{path}: not valid TOML: {error}") from error
-
-    _check_names(path, data, _SCHEMA, "section", "")
-
-    sections = {}
-    for section, rules in _SCHEMA.items():
-        table = data[section]
-        if not isinstance(table, dict):
-            raise ConfigError(f"{path}: {section} must be a section, got {table!r}")
-        _check_names(path, table, rules, "key", f"{section}.")
-        sections[section] = MappingProxyType(
-            {
-                key: _check_value(path, f"{section}.{key}", table[key], rule)
-                for key, rule in rules.items()
-            }
-        )
-    return MappingProxyType(sections)
-
-
-def _check_names(path, found, expected, kind, prefix):
-    """Require `found` to have exactly the names in `expected`."""
-    # Unknown names go first, so that a typo is reported as it was written.
-    for name in found:
-        if name not in expected:
-            raise ConfigError(f"{path}: unknown {kind} {prefix}{name}")
-    for name in expected:
-        if name not in found:
-            raise ConfigError(f"{path}: missing {kind} {prefix}{name}")
-
-
-def _check_value(path, name, value, rule):
-    """Return `value` as the rule's type, or raise ConfigError."""
-    kind, allowed, in_range = rule
-    if kind is bool:
-        if not isinstance(value, bool):
-            raise ConfigError(f"{path}: {name} must be {allowed}, got {value!r}")
-        return value
-    accepted = (int,) if kind is int else (int, float)
-    # bool is a subclass of int, so it has to be refused by name.
-    if isinstance(value, bool) or not isinstance(value, accepted):
-        needed = "a whole number" if kind is int else "a number"
-        raise ConfigError(f"{path}: {name} must be {needed}, got {value!r}")
-    try:
-        number = kind(value)
-        valid = math.isfinite(number) and in_range(number)
-    except OverflowError:  # a whole number too large to become a decimal
-        valid = False
-    if not valid:
-        raise ConfigError(f"{path}: {name} is out of range: {value!r}, allowed {allowed}")
-    return number
+    return checks.load(ConfigError, path, _SCHEMA)
