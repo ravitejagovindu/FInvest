@@ -8,11 +8,8 @@ from core.util.exits import api as exits
 from core.util.universe import api as universe_rules
 
 from . import candidate, ranking
-from .config import EXIT, PARAMS
+from .config import EXIT, HISTORY_DAYS, PARAMS
 from .signal_day import is_signal_day
-
-# How far back each stock's bars are read, in calendar days.
-_HISTORY_DAYS = 600
 
 # A stock that passed the history checks, and one that also qualified.
 _Seen = namedtuple("_Seen", "bars closes sigma")
@@ -50,7 +47,7 @@ def _seen(db_path, ref_dir, as_of, universe, window_start):
     market = {"db_path": db_path, "ref_dir": ref_dir}
     found = {}
     for symbol, bars in universe_rules.eligible_stocks(
-        as_of, market, universe, _HISTORY_DAYS
+        as_of, market, universe, HISTORY_DAYS
     ):
         closes = candidate.history(bars, window_start)
         if closes is None:

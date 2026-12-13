@@ -12,9 +12,6 @@ import random
 from core.util.exits import api as exits
 from core.util.universe import api as universe_rules
 
-# How far back each stock's bars are read, in calendar days (as the strategy).
-_HISTORY_DAYS = 600
-
 
 def picker(seed, cache=None):
     """A picker for the backtest runner, seeded with seed.
@@ -30,7 +27,9 @@ def picker(seed, cache=None):
             return []
         key = (market["db_path"], strategy.ID, session)
         if key not in pools:
-            pools[key] = eligible(session, market, universe, strategy.EXIT)
+            pools[key] = eligible(
+                session, market, universe, strategy.EXIT, strategy.HISTORY_DAYS
+            )
         pool = pools[key]
         chosen = rng.sample(pool, min(len(found), len(pool)))
         ranks = sorted((p["rank"] for p in found), reverse=True)
@@ -48,15 +47,16 @@ def picker(seed, cache=None):
     return pick
 
 
-def eligible(as_of, market, universe, exit_settings):
+def eligible(as_of, market, universe, exit_settings, history_days):
     """The session's eligible stocks as (symbol, close, stop), by symbol.
 
     A stock counts when it has a bar on as_of, passes the universe rules, and
-    the exit rule gives it a stop above 0.
+    the exit rule gives it a stop above 0. Each stock's bars are read history_days
+    calendar days back (the strategy's own HISTORY_DAYS).
     """
     found = []
     for symbol, bars in universe_rules.eligible_stocks(
-        as_of, market, universe, _HISTORY_DAYS
+        as_of, market, universe, history_days
     ):
         close = bars[-1].close
         stop = exits.initial_stop(

@@ -11,6 +11,12 @@ DESCRIPTION = ("Once a month, on the first trading day, it picks stocks with str
 # The last date the settings were tuned on. Never moved; not part of the
 # settings fingerprint.
 TUNED_THROUGH = "2026-12-03"
+# How far back each stock's bars are read, in calendar days. Not in PARAMS: it is
+# not part of the settings fingerprint.
+HISTORY_DAYS = 600
+# The ATR period of the figure shown in a proposal's details. Not in PARAMS and not
+# the exit rule's setting: the strategy reads no exit setting.
+DETAILS_ATR_PERIOD = 14
 PARAMS = {"ret_long": 252, "ret_skip": 21, "min_closes": 240, "top_n": 25,
           "tie_adtv_sessions": 20, "calm_window": 252}
 EXIT = {"rule": "trailing_atr_floor",
