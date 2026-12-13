@@ -326,18 +326,28 @@ def daily_values(data_dir, user, account_id, since=None):
 
 
 def account_performance(data_dir, user, account_id):
-    """The account's own performance figures, from its start capital and daily
-    equities: {"start_capital", "value", "return_pct", "drawdown_now_pct",
-    "drawdown_worst_pct"}. Percentages and the value are rounded to 2 decimals;
-    all but the start capital are None when the account has no daily row (and
-    the return when the start capital is 0)."""
+    """The account's performance figures, from its start capital and daily
+    equities, against its market's benchmark index: {"start_capital", "value",
+    "return_pct", "benchmark_name", "benchmark_return_pct", "curve",
+    "drawdown_now_pct", "drawdown_worst_pct"}. Percentages and money are rounded
+    to 2 decimals. The curve has one entry per daily date, {"date", "account"
+    (the equity), "benchmark" (the index scaled to the start capital)}. The
+    figures are None, and the curve empty, when the account has no daily row (the
+    return when the start capital is 0); the benchmark's figures are None when
+    the index has no bar on the first or last daily date (an entry's benchmark
+    when it has none on that date)."""
     with connect(data_dir) as conn:
-        start = _account_row(conn, account_id, user).start_capital
-        equities = [row.equity for row in store.history(conn, account_id)["daily"]]
+        account = _account_row(conn, account_id, user)
+        start = account.start_capital
+        daily = store.history(conn, account_id)["daily"]
+    equities = [row.equity for row in daily]
     result = {
         "start_capital": start,
         "value": None,
         "return_pct": None,
+        "benchmark_name": market_named(account.market).benchmark["name"],
+        "benchmark_return_pct": None,
+        "curve": [],
         "drawdown_now_pct": None,
         "drawdown_worst_pct": None,
     }
@@ -348,6 +358,26 @@ def account_performance(data_dir, user, account_id):
         result["return_pct"] = round(performance.total_return_pct(start, equities[-1]), 2)
     result["drawdown_now_pct"] = round(performance.drawdown_now_pct(start, equities), 2)
     result["drawdown_worst_pct"] = round(performance.drawdown_worst_pct(start, equities), 2)
+
+    closes = {
+        bar["date"]: bar["close"]
+        for bar in benchmark(data_dir, daily[0].date, daily[-1].date, account.market)
+    }
+    base = closes.get(daily[0].date)
+    last = closes.get(daily[-1].date)
+    if base is not None and last is not None and base != 0:
+        result["benchmark_return_pct"] = round((last - base) / base * 100, 2)
+    for row in daily:
+        close = closes.get(row.date)
+        result["curve"].append(
+            {
+                "date": row.date,
+                "account": round(row.equity, 2),
+                "benchmark": None
+                if close is None or not base
+                else round(close / base * start, 2),
+            }
+        )
     return result
 
 
