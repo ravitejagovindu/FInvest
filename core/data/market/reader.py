@@ -21,7 +21,7 @@ from core.markets import api as markets
 
 from . import memory
 
-# The NSE surveillance lists a complete snapshot holds (the surveillance updater's).
+# The surveillance lists a complete snapshot holds (the surveillance updater's).
 SURVEILLANCE_LISTS = markets.market(markets.HOME).surveillance_lists
 # The India time the market opens: a snapshot dated the next session counts for
 # the session before only when all its lists were fetched before it.
@@ -454,6 +454,11 @@ def rename_chains(ref_dir):
             else:
                 members.insert(position, name)
     return {newest: tuple(members) for newest, members in chains.items()}
+
+
+def newest_name(ref_dir, symbol):
+    """The newest name of the stock, so that all its names count as one."""
+    return _chain(ref_dir, symbol)[-1]
 
 
 def fund_list(ref_dir):

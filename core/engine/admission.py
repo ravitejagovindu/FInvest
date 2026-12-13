@@ -6,15 +6,6 @@ from core.data.market import reader
 from core.util.risks import api as risks
 
 
-def stock_name(ref_dir, symbol):
-    """The newest name of the stock, so that all its names count as one."""
-    name = symbol.strip().upper()
-    for newest, members in reader.rename_chains(ref_dir).items():
-        if name in members:
-            return newest
-    return name
-
-
 def admission_order(items):
     """Proposals or tickets in the order they are tried.
 
@@ -50,7 +41,7 @@ def admit(proposals, as_of, account, equity, open_positions, market):
         if reader.traded_in_series(
             db_path, ref_dir, proposal["symbol"], as_of, as_of, market["restricted_series"]
         ):
-            tickets.append(_blocked(ticket, "NOT_EQ_SERIES", "propose"))
+            tickets.append(_blocked(ticket, "RESTRICTED_SERIES", "propose"))
         elif key in seen:
             duplicates.append(_blocked(ticket, "DUPLICATE_PROPOSAL", "propose"))
         else:
@@ -71,7 +62,7 @@ def admit(proposals, as_of, account, equity, open_positions, market):
     book = [_held(position, ref_dir) for position in open_positions]
     for item in admission_order(sized):
         ticket, size = item["ticket"], item["size"]
-        name = stock_name(ref_dir, item["symbol"])
+        name = reader.newest_name(ref_dir, item["symbol"])
         holder = next((entry for entry in book if entry["stock"] == name), None)
         if holder is not None:
             reason = (
@@ -138,7 +129,7 @@ def _held(position, ref_dir):
     """An open position as the caps see it: value at entry, risk to the live stop."""
     shares = position["shares_remaining"]
     return {
-        "stock": stock_name(ref_dir, position["symbol"]),
+        "stock": reader.newest_name(ref_dir, position["symbol"]),
         "strategy_id": position["strategy_id"],
         "sector": position["sector"],
         "position_value": shares * position["entry_price"],

@@ -1,8 +1,10 @@
 """The summary numbers of a run: plain facts, compared with no limit."""
 
+from core.util.performance import api as performance
+
 
 def total_return_pct(start_capital, end_equity):
-    return (end_equity / start_capital - 1) * 100
+    return performance.total_return_pct(start_capital, end_equity)
 
 
 def cagr_pct(start_capital, end_equity, start, end):
@@ -25,11 +27,7 @@ def max_drawdown_pct(start_capital, equities):
 
     The start capital is the first peak; equities are the daily ones in order.
     """
-    peak, worst = start_capital, 0.0
-    for equity in equities:
-        peak = max(peak, equity)
-        worst = max(worst, (peak - equity) / peak * 100)
-    return worst
+    return performance.drawdown_worst_pct(start_capital, equities)
 
 
 def win_rate_pct(net_pnls):

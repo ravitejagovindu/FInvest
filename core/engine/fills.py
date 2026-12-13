@@ -25,7 +25,7 @@ def fill_ticket(ticket, as_of, account, equity, cash, held, exit_settings, setti
     if reader.traded_in_series(
         db_path, ref_dir, symbol, as_of, as_of, market["restricted_series"]
     ):
-        return _blocked(ticket, "NOT_EQ_SERIES_AT_FILL", cash)
+        return _blocked(ticket, "RESTRICTED_SERIES_AT_FILL", cash)
     today = reader.bars(db_path, ref_dir, symbol, as_of, start=as_of)
     if not today or held:
         return _blocked(ticket, "NO_BAR_OR_ALREADY_HELD", cash)

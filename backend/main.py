@@ -289,7 +289,10 @@ def performance(account_id: str, user: dict = Depends(current_user)):
         benchmark = door.benchmark(
             DATA_DIR, daily[0]["date"], daily[-1]["date"], acct["market"]
         )
-    return computed.performance(acct, daily, benchmark, door.market_named(acct["market"]).benchmark["name"])
+    figures = door.account_performance(DATA_DIR, user, account_id)
+    return computed.performance(
+        acct, daily, benchmark, door.market_named(acct["market"]).benchmark["name"], figures
+    )
 
 
 @app.get("/accounts/{account_id}/positions")

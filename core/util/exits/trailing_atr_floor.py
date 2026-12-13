@@ -4,17 +4,9 @@ A rule's numbers come from the strategy; there are no defaults here. State is a
 plain mapping, and the functions return a new one rather than changing it.
 """
 
-from collections import namedtuple
-
 from core.util.indicators import api as indicators
 
-ATR_UNAVAILABLE = "ATR_UNAVAILABLE"
-
-# new_stop is None when the live stop does not change.
-Step = namedtuple("Step", "new_stop state flags")
-
-# A new position's stop price and its distance below the close.
-InitialStop = namedtuple("InitialStop", "price distance")
+from .types import ATR_UNAVAILABLE, InitialStop, Step
 
 
 def _trailing_initial_stop(params, close, bars):

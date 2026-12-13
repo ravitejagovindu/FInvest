@@ -8,7 +8,7 @@ from collections import namedtuple
 
 from core.util.indicators import api as indicators
 
-from .config import EXIT, PARAMS
+from .config import DETAILS_ATR_PERIOD, PARAMS
 
 Momentum = namedtuple("Momentum", "ret vol score")
 
@@ -52,10 +52,10 @@ def momentum(closes):
 
 
 def average_true_range(bars):
-    """The ATR of the adjusted bars over the exit rule's period, or None."""
+    """The ATR of the adjusted bars over DETAILS_ATR_PERIOD, or None."""
     return indicators.atr(
         [bar.high for bar in bars],
         [bar.low for bar in bars],
         [bar.close for bar in bars],
-        EXIT["params"]["atr_period"],
+        DETAILS_ATR_PERIOD,
     )

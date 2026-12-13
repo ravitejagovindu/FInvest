@@ -37,6 +37,7 @@ from .reads import (
     benchmark,
     closed_trades,
     cost_defaults,
+    account_performance,
     daily_values,
     data_status,
     get_account,

@@ -64,55 +64,44 @@ def suggestion(ticket):
     return result
 
 
-def performance(acct, daily, benchmark, benchmark_name):
-    """The account against its market's benchmark index, and its drawdown.
+def performance(acct, daily, benchmark, benchmark_name, figures):
+    """The account against its market's benchmark index, with its own figures.
 
     acct as the door returns it, its daily rows (oldest first), and the
     benchmark closes from its first daily date to its last ([{"date", "close"}]);
-    benchmark_name is the index's name.
+    benchmark_name is the index's name; figures are the account's own
+    performance figures as the door returns them (door.account_performance).
     """
     start = acct["start_capital"]
     result = {
         "start_capital": start,
-        "value": None,
-        "return_pct": None,
+        "value": figures["value"],
+        "return_pct": figures["return_pct"],
         "benchmark_name": benchmark_name,
         "benchmark_return_pct": None,
         "curve": [],
-        "drawdown_now_pct": None,
-        "drawdown_worst_pct": None,
+        "drawdown_now_pct": figures["drawdown_now_pct"],
+        "drawdown_worst_pct": figures["drawdown_worst_pct"],
     }
     if not daily:
         return result
     closes = {row["date"]: row["close"] for row in benchmark}
     base = closes.get(daily[0]["date"])
     last = closes.get(daily[-1]["date"])
-    value = daily[-1]["equity"]
-    result["value"] = _money(value)
-    result["return_pct"] = _pct(value - start, start)
     if base is not None and last is not None:
         result["benchmark_return_pct"] = _pct(last - base, base)
 
-    peak = start  # the start capital is the first peak
-    worst = 0.0
-    fall = 0.0
     for row in daily:
-        equity = row["equity"]
         close = closes.get(row["date"])
         result["curve"].append(
             {
                 "date": row["date"],
-                "account": _money(equity),
+                "account": _money(row["equity"]),
                 "benchmark": None
                 if close is None or not base
                 else _money(close / base * start),
             }
         )
-        peak = max(peak, equity)
-        fall = 0.0 if peak <= 0 else (peak - equity) / peak * 100
-        worst = max(worst, fall)
-    result["drawdown_now_pct"] = round(fall, 2)
-    result["drawdown_worst_pct"] = round(worst, 2)
     return result
 
 

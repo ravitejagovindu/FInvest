@@ -8,6 +8,7 @@ from pathlib import Path
 from core.data.accounts import store
 from core.data.market import reader as market
 from core.markets import api as markets
+from core.util.performance import api as performance
 
 # The layout the door opens the live accounts file with.
 LAYOUT = store.LAYOUT_MARKETS
@@ -322,6 +323,32 @@ def daily_values(data_dir, user, account_id, since=None):
             for row in store.history(conn, account_id)["daily"]
             if since is None or row.date >= since
         ]
+
+
+def account_performance(data_dir, user, account_id):
+    """The account's own performance figures, from its start capital and daily
+    equities: {"start_capital", "value", "return_pct", "drawdown_now_pct",
+    "drawdown_worst_pct"}. Percentages and the value are rounded to 2 decimals;
+    all but the start capital are None when the account has no daily row (and
+    the return when the start capital is 0)."""
+    with connect(data_dir) as conn:
+        start = _account_row(conn, account_id, user).start_capital
+        equities = [row.equity for row in store.history(conn, account_id)["daily"]]
+    result = {
+        "start_capital": start,
+        "value": None,
+        "return_pct": None,
+        "drawdown_now_pct": None,
+        "drawdown_worst_pct": None,
+    }
+    if not equities:
+        return result
+    result["value"] = round(equities[-1], 2)
+    if start != 0:
+        result["return_pct"] = round(performance.total_return_pct(start, equities[-1]), 2)
+    result["drawdown_now_pct"] = round(performance.drawdown_now_pct(start, equities), 2)
+    result["drawdown_worst_pct"] = round(performance.drawdown_worst_pct(start, equities), 2)
+    return result
 
 
 def _listed_symbols(data_dir, on_or_before, market_name):

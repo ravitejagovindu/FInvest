@@ -18,7 +18,9 @@ object Reasons {
         "GAP_THROUGH_STOP" to "Opened below the stop",
         "NONPOSITIVE_RISK" to "Price at or below the stop",
         "CORP_ACTION_ON_EXEC_DATE" to "Corporate action on the buy day",
+        // The old codes (NOT_EQ_SERIES, NOT_EQ_SERIES_AT_FILL) stay for tickets stored before the rename.
         "NOT_EQ_SERIES" to "Not trading in the normal segment", // also NOT_EQ_SERIES_AT_FILL
+        "RESTRICTED_SERIES" to "Not trading in the normal segment", // also RESTRICTED_SERIES_AT_FILL
         "NO_BAR_OR_ALREADY_HELD" to "No price that day, or already held",
         "STOP_HIT" to "Stop hit",
         "SYMBOL_NO_BARS" to "No prices for a long time",
