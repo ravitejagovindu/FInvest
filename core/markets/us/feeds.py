@@ -105,6 +105,9 @@ _NAME_RULES = (
         r"\b(?:etfs?|etns?|funds?|index|portfolio)\b|exchange[- ]traded"
         r"|\b(?:gold|silver|platinum|palladium|bitcoin|ether|ethereum|commodity|currency|treasury)\b.*\b(?:trust|shares)\b",
         re.I)),
+    ("fund trust", re.compile(
+        r"\b(?:income|municipal|term|floating[- ]rate|multi-sector|small-cap|micro-cap|strategic)\b.*\btrust\b"
+        r"|\btrust\b[, ]+series\b|\b[a-z]*shares trust\b", re.I)),
 )
 _UNIT_KEEP = re.compile(r"\b(?:partner|partners|partnership|common units|interests?|trust)\b", re.I)
 
