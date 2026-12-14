@@ -45,6 +45,7 @@ _SCHEMA = {
         "min_adtv": checks.ABOVE_ZERO,
         "min_listing_age_trading_days": checks.COUNT,
         "exclude_surveillance": checks.BOOL,
+        "min_price": checks.NOT_NEGATIVE,
     },
     "schedule": {
         "slots": _TIMES,

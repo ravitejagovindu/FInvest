@@ -17,6 +17,7 @@ in the run, or only to the log. A failure there never changes the exit code.
 """
 
 import argparse
+import csv
 import sqlite3
 import sys
 import time
@@ -245,6 +246,58 @@ def load_actions(conn, wanted, the_market):
     return new, differing
 
 
+# ----------------------------------------------------------- symbol links
+
+_LINKS_FILE = "symbol_links.csv"
+
+
+def add_symbol_links(ref_dir, wanted):
+    """Add the feed's renames to the market's reference/symbol_links.csv.
+
+    wanted is the feed's list of renames (old_symbol, new_symbol, date). A pair
+    already in the file is not added again. A pair that cannot join the file's
+    chains is skipped with a note, never an error: its old name already leads to
+    another name, its new name was renamed on before (a re-used symbol, so another
+    company), or it would close a loop. Pairs are taken in date order. Returns
+    (the number added, the notes).
+    """
+    path = Path(ref_dir) / _LINKS_FILE
+    if not path.is_file():
+        path.write_text("old_symbol,new_symbol\n", encoding="utf-8")
+    with open(path, newline="", encoding="utf-8-sig") as file:
+        successor = {}
+        for row in csv.DictReader(file):
+            old, new = (row.get("old_symbol") or "").strip().upper(), (row.get("new_symbol") or "").strip().upper()
+            if old and new:
+                successor.setdefault(old, new)
+    added, notes = [], []
+    for link in sorted(wanted, key=lambda r: (r["date"], r["old_symbol"], r["new_symbol"])):
+        old, new = link["old_symbol"].strip().upper(), link["new_symbol"].strip().upper()
+        if not old or not new or old == new or successor.get(old) == new:
+            continue
+        if old in successor:
+            notes.append(f"rename {old} to {new} ({link['date']}) skipped: {old} already leads to {successor[old]}")
+            continue
+        if new in successor:
+            notes.append(f"rename {old} to {new} ({link['date']}) skipped: {new} was renamed on to {successor[new]} (a symbol re-used by another company)")
+            continue
+        end = new
+        while end in successor and end != old:
+            end = successor[end]
+        if end == old:
+            notes.append(f"rename {old} to {new} ({link['date']}) skipped: it would close a loop")
+            continue
+        successor[old] = new
+        added.append((old, new))
+    if added:
+        with open(path, "rb") as file:
+            text = file.read()
+        lead = b"" if not text or text.endswith(b"\n") else b"\r\n" if b"\r\n" in text else b"\n"
+        with open(path, "ab") as file:
+            file.write(lead + "".join(f"{o},{n}\r\n" if b"\r\n" in text else f"{o},{n}\n" for o, n in added).encode("utf-8"))
+    return len(added), notes
+
+
 # --------------------------------------------------------------------- main
 
 
@@ -305,7 +358,7 @@ def main(argv=None):
             return 7
         market = sqlite3.connect(str(market_path), isolation_level=None, timeout=60)
         with closing(market):
-            return _run(accounts, market, cfg, requested, the_market)
+            return _run(accounts, market, cfg, requested, the_market, market_path.parent / "reference")
 
 
 def _seal(market):
@@ -316,7 +369,7 @@ def _seal(market):
     return None if row is None else row[0]
 
 
-def _run(accounts, market, cfg, requested, the_market):
+def _run(accounts, market, cfg, requested, the_market, ref_dir):
     try:
         sealed = _seal(market)
     except sqlite3.Error as exc:
@@ -332,7 +385,7 @@ def _run(accounts, market, cfg, requested, the_market):
     fetcher = the_market.feeds.Fetcher(cfg["download_pause_seconds"], cfg["download_tries"])
     loaded = []  # [date, job_runs row id, message] of each day loaded
     code = _load_days(accounts, market, cfg, requested, sealed, fetcher, loaded, the_market)
-    _corporate_actions(accounts, market, fetcher, loaded, the_market)
+    _corporate_actions(accounts, market, fetcher, loaded, the_market, ref_dir)
     return code
 
 
@@ -421,7 +474,20 @@ def _load_days(accounts, market, cfg, requested, sealed, fetcher, loaded, the_ma
     return 0
 
 
-def _corporate_actions(accounts, market, fetcher, loaded, the_market):
+def _links_line(ref_dir, fetcher, first, last, the_market):
+    """Add the span's renames to the market's symbol_links.csv; the text for the
+    run's line (empty when the feed has none). A failure is only that text."""
+    try:
+        wanted = the_market.feeds.symbol_links(fetcher, first, last)
+        if not wanted:
+            return ""
+        added, notes = add_symbol_links(ref_dir, wanted)
+        return f"; symbol links: {added} new" + "".join(f"; {note}" for note in notes)
+    except Exception as exc:
+        return f"; symbol links unavailable: {exc}"
+
+
+def _corporate_actions(accounts, market, fetcher, loaded, the_market, ref_dir):
     """Load the corporate actions of the 7 days up to the seal, once per run.
 
     The result line goes on the row of the last day loaded, or only to the log
@@ -440,6 +506,7 @@ def _corporate_actions(accounts, market, fetcher, loaded, the_market):
         line = f"corporate actions {first} to {last}: {new} new"
         if differing:
             line += f", {differing} already stored with other values (unchanged)"
+        line += _links_line(ref_dir, fetcher, first, last, the_market)
     except Exception as exc:  # the loaded days stay loaded whatever happens here
         line = f"corporate actions unavailable: {exc}"
     if not loaded:

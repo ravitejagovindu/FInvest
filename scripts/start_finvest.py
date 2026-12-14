@@ -10,6 +10,9 @@ to a machine is in the settings file (a TOML file outside the repo):
     host, port    where the backend listens
     log_dir       where backend.log (appended) and start.log go
     config        optional: the config file for the scheduler
+    alpaca_key_file  optional: the file with the Alpaca key (line 1 the key ID,
+                  line 2 the secret); its path is handed to the scheduler and the
+                  backend as FINVEST_ALPACA_KEY_FILE, never its text
 
 The scheduler is running when the scheduler lock of data_dir is held. The
 backend is running when GET http://<host>:<port>/strategies with no token
@@ -44,7 +47,7 @@ ANSWER_SECONDS = 3
 
 _FOLDER_KEYS = ("data_dir", "backtest_dir", "log_dir")
 _KEYS = (*_FOLDER_KEYS, "host", "port")
-_OPTIONAL_KEYS = ("config",)
+_OPTIONAL_KEYS = ("config", "alpaca_key_file")
 
 
 class SettingsError(Exception):
@@ -104,6 +107,15 @@ def read_settings(path):
         if not config.is_file():
             raise SettingsError(f"there is no config file {config}")
         out["config"] = config
+    out["alpaca_key_file"] = None
+    if "alpaca_key_file" in data:
+        value = data["alpaca_key_file"]
+        if not isinstance(value, str) or not value.strip():
+            raise SettingsError("alpaca_key_file must be a file path")
+        key_file = (base / value).resolve()
+        if not key_file.is_file():
+            raise SettingsError(f"there is no key file {key_file} (the settings key alpaca_key_file)")
+        out["alpaca_key_file"] = key_file
     return out
 
 
@@ -141,14 +153,22 @@ def _detached():
     return {"start_new_session": True}
 
 
+def _key_env(settings):
+    """The environment entry that hands the Alpaca key file's path on, or nothing."""
+    if settings["alpaca_key_file"] is None:
+        return {}
+    return {"FINVEST_ALPACA_KEY_FILE": str(settings["alpaca_key_file"])}
+
+
 def start_scheduler(settings):
-    """Start the scheduler detached; return the process."""
+    """Start the scheduler detached, with the Alpaca key file's path if there is one; return the process."""
     command = [sys.executable, "-m", "scripts.scheduler", "--data-dir", str(settings["data_dir"])]
     if settings["config"] is not None:
         command += ["--config", str(settings["config"])]
     return subprocess.Popen(
         command,
         cwd=_REPO_ROOT,
+        env={**os.environ, **_key_env(settings)},
         stdin=subprocess.DEVNULL,
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
@@ -167,6 +187,7 @@ def start_backend(settings):
         **os.environ,
         "FINVEST_DATA_DIR": str(settings["data_dir"]),
         "FINVEST_BACKTEST_DIR": str(settings["backtest_dir"]),
+        **_key_env(settings),
     }
     with open(settings["log_dir"] / "backend.log", "ab") as out:
         return subprocess.Popen(

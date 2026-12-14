@@ -22,12 +22,17 @@ The day, as DayParts:
 Corporate actions come as a list of dicts: symbol, ex_date (ISO text),
 action_type, numerator, denominator (None when the action has no ratio), note.
 
+Symbol links come as a list of dicts: old_symbol, new_symbol, date (ISO text):
+the renames of a stock in a span. A market whose feed stores each company's whole
+history under its newest name, or that has no renames, returns none.
+
 What the feed module holds:
   names       EXCHANGE, PRICE_SOURCE, ACTIONS_SOURCE, HOLIDAY_SOURCE (texts stored
               with the rows), Fetcher (the class that downloads), DayError (the
               error of a day that cannot be loaded, with .cause)
   functions   download_day(fetcher, day) -> DayParts, or raises DayError
               corporate_actions(fetcher, first, last) -> the list above
+              symbol_links(fetcher, first, last) -> the list of renames above
               holidays(fetcher) -> ({YYYY-MM-DD: description}, last date in the reply)
               checks(day_parts, previous) -> (problems, notes)
 
@@ -44,9 +49,10 @@ TRADABLE_FIELDS = ("symbol", "open", "high", "low", "close", "volume")
 RESTRICTED_FIELDS = ("symbol", "label", "open", "high", "low", "close", "volume")
 INDEX_FIELDS = ("symbol", "open", "high", "low", "close")
 ACTION_FIELDS = ("symbol", "ex_date", "action_type", "numerator", "denominator", "note")
+LINK_FIELDS = ("old_symbol", "new_symbol", "date")
 
 NAMES = ("EXCHANGE", "PRICE_SOURCE", "ACTIONS_SOURCE", "HOLIDAY_SOURCE", "Fetcher", "DayError")
-FUNCTIONS = ("download_day", "corporate_actions", "holidays", "checks")
+FUNCTIONS = ("download_day", "corporate_actions", "symbol_links", "holidays", "checks")
 
 
 def missing(feed):

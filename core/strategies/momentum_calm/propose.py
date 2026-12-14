@@ -21,7 +21,7 @@ def propose(as_of, market, universe):
 
     market is {"db_path", "ref_dir"}; universe is {"adtv_window_days",
     "min_adtv", "turnover_unit_size", "min_listing_age_trading_days", "exclude_surveillance",
-    "surveillance"} (surveillance: the session's set of listed symbols, or
+    "min_price", "surveillance"} (surveillance: the session's set of listed symbols, or
     None). Each proposal is a dict with
     symbol, rank, reference_price, stop and details (JSON text). Empty when
     as_of is not a signal day or the calendar is shorter than ret_long sessions.

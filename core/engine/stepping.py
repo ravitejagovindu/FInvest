@@ -85,7 +85,7 @@ def close_position(
     )
     shares = position["shares_remaining"]
     value = shares * price
-    sell_costs = risks.sell_cost(value, settings["costs"], market["name"])
+    sell_costs = risks.sell_cost(value, settings["costs"], market["name"], shares)
     costs = position["costs_paid"] + sell_costs
     # The position's own gross_pnl holds the gain on fractional shares paid in cash.
     gross = position["gross_pnl"] + (price - position["entry_price"]) * shares

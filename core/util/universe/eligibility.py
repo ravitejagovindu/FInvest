@@ -22,9 +22,10 @@ def is_eligible(
     symbol=None,
     surveillance=None,
     exclude_surveillance=True,
+    min_price=0.0,
 ):
-    """Whether the stock is not a fund, is not under surveillance, is seasoned
-    and trades enough value.
+    """Whether the stock is not a fund, is not under surveillance, is seasoned,
+    trades enough value and closed at or above min_price (the last close).
 
     is_fund must say whether it is a fund under any of its names. surveillance
     is the session's set of symbols on any of the market's restriction lists,
@@ -37,6 +38,8 @@ def is_eligible(
         return False
     age = listing_age(first_bar, as_of, index_first, own_sessions)
     if age < min_listing_age_trading_days:
+        return False
+    if not closes or closes[-1] < min_price:
         return False
     traded = adtv(closes, volumes, adtv_window_days, turnover_unit_size)
     return traded is not None and traded > min_adtv

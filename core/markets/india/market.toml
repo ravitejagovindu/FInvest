@@ -16,6 +16,7 @@ adtv_window_days = 20                 # days in the average daily traded value (
 min_adtv = 25.0                       # minimum average daily traded value, in the market's turnover unit (India: crore rupees)
 min_listing_age_trading_days = 252    # minimum listing age in trading days
 exclude_surveillance = true           # a stock on an NSE surveillance list (ASM or GSM) that day is not eligible
+min_price = 0.0                       # minimum last close, in the market's currency (0.0: no minimum)
 
 [schedule]
 slots = ["19:30", "06:00"]            # India times (HH:MM) at which a pass runs, every day

@@ -37,7 +37,7 @@ from core.config import loader
 from core.data.accounts import api as accounts_api
 from core.markets import api as markets
 from scripts import date_validator
-from scripts.daily_ingestor import due_dates, load_actions, load_one_day, log
+from scripts.daily_ingestor import add_symbol_links, due_dates, load_actions, load_one_day, log
 from scripts.market_setup.progress import Progress
 
 
@@ -73,28 +73,38 @@ def month_pieces(first, last):
     return pieces
 
 
-def fill_actions(conn, first, last, fetcher, the_market, progress):
-    """Store the market's corporate actions of the range. Returns True when all
+def fill_actions(conn, first, last, fetcher, the_market, progress, ref_dir):
+    """Store the market's corporate actions of the range, and add its renames to
+    the market's symbol_links.csv in ref_dir (a pair already there is not added
+    again, a conflicting pair is skipped with a note). Returns True when all
     pieces are in, False (after logging why) when one could not be read."""
-    new_total = differing_total = 0
+    new_total = differing_total = links_total = 0
     pieces = month_pieces(first, last)
     for number, (piece_first, piece_last) in enumerate(pieces):
         progress.step("Corporate actions", number, len(pieces), piece_first)
         try:
             wanted = the_market.feeds.corporate_actions(fetcher, piece_first, piece_last)
             new, differing = load_actions(conn, wanted, the_market)
+            links = the_market.feeds.symbol_links(fetcher, piece_first, piece_last)
+            added, notes = add_symbol_links(ref_dir, links) if links else (0, [])
         except Exception as exc:
             progress.say(f"corporate actions {piece_first} to {piece_last}: FAILED: {exc}")
             return False
         new_total += new
         differing_total += differing
+        links_total += added
         line = f"corporate actions {piece_first} to {piece_last}: {len(wanted)} listed, {new} new"
         if differing:
             line += f", {differing} already stored with other values (unchanged)"
+        if links:
+            line += f"; {len(links)} renames listed, {added} new in symbol_links.csv"
         progress.say(line)
+        for note in notes:
+            progress.say(f"  note: {note}")
     progress.advance(len(pieces))
     progress.say(f"corporate actions {first} to {last}: {new_total} new in all"
-        + (f", {differing_total} differing (unchanged)" if differing_total else ""))
+        + (f", {differing_total} differing (unchanged)" if differing_total else "")
+        + (f"; {links_total} symbol links added" if links_total else ""))
     return True
 
 
@@ -216,7 +226,7 @@ def _run(args, config_path, the_market, progress, lists):
             log(f"cannot start: --to {last} is after the latest finished trading day {newest}")
             return 2, progress.message
         fetcher = the_market.feeds.Fetcher(cfg["download_pause_seconds"], cfg["download_tries"])
-        if not fill_actions(conn, first, last, fetcher, the_market, progress):
+        if not fill_actions(conn, first, last, fetcher, the_market, progress, folder / "reference"):
             message = progress.message
             log("days loaded: none")
             log("days skipped as not published: none")
