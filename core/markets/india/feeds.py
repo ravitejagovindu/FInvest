@@ -588,6 +588,11 @@ def corporate_actions(fetcher, first, last):
     ]
 
 
+def symbol_links(fetcher, first, last):
+    """The renames from first to last: none (India's feed gives no renames)."""
+    return []
+
+
 # -------------------------------------------------------------- holidays
 
 

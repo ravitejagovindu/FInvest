@@ -12,7 +12,7 @@ def eligible_stocks(as_of, market, universe, history_days):
 
     market is {"db_path", "ref_dir"}; universe is {"adtv_window_days",
     "min_adtv", "turnover_unit_size", "min_listing_age_trading_days", "exclude_surveillance",
-    "surveillance"}. Each stock's bars run from history_days calendar days
+    "min_price", "surveillance"}. Each stock's bars run from history_days calendar days
     before as_of to as_of. A stock counts when it has bars, the last dated
     as_of, and passes is_eligible. Nothing is written.
     """
@@ -39,6 +39,7 @@ def eligible_stocks(as_of, market, universe, history_days):
             symbol=symbol,
             surveillance=universe["surveillance"],
             exclude_surveillance=universe["exclude_surveillance"],
+            min_price=universe["min_price"],
         ):
             continue
         found.append((symbol, bars))
