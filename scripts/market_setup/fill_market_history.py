@@ -84,7 +84,7 @@ def fill_actions(conn, first, last, fetcher, the_market, progress, ref_dir):
         progress.step("Corporate actions", number, len(pieces), piece_first)
         try:
             wanted = the_market.feeds.corporate_actions(fetcher, piece_first, piece_last)
-            new, differing = load_actions(conn, wanted, the_market)
+            new, differing = load_actions(conn, wanted, the_market, ref_dir)
             links = the_market.feeds.symbol_links(fetcher, piece_first, piece_last)
             added, notes = add_symbol_links(ref_dir, links) if links else (0, [])
         except Exception as exc:

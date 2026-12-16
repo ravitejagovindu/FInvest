@@ -206,36 +206,57 @@ def _check_day(conn, day, parts, the_market):
 
 # ------------------------------------------------------- corporate actions
 
-# A split found in the bars is the same as a stored one when the stock's name has a
-# stored split within this many days and a price factor within this share of it.
+# A split found in the bars is the same as a stored one when a stored split of the
+# stock (under any of its names) is within this many days and a price factor within
+# this share of it.
 _SAME_SPLIT_DAYS = 5
 _SAME_SPLIT_FACTOR = 0.03
 
 
-def _same_split_stored(conn, symbol, ex_date, factor):
-    """Whether a split like this one is stored already: one of the same symbol, or of
-    a symbol with no bar around then (the stock's older name: its bars are stored
-    under the newest), within a few days of ex_date and of about the same factor."""
+def _names_of(ref_dir, symbol):
+    """The symbol and every name linked to it in the market's symbol_links.csv."""
+    names = {symbol}
+    path = Path(ref_dir) / _LINKS_FILE if ref_dir is not None else None
+    if path is None or not path.is_file():
+        return names
+    with open(path, newline="", encoding="utf-8-sig") as file:
+        pairs = [
+            ((row.get("old_symbol") or "").strip().upper(), (row.get("new_symbol") or "").strip().upper())
+            for row in csv.DictReader(file)
+        ]
+    grown = True
+    while grown:
+        grown = False
+        for old, new in pairs:
+            if (old in names) != (new in names):
+                names.update((old, new))
+                grown = True
+    return names
+
+
+def _same_split_stored(conn, names, ex_date, factor):
+    """Whether a split like this one is stored already: one of a name of the stock,
+    within a few days of ex_date and of about the same price factor."""
     near = f"{_SAME_SPLIT_DAYS} days"
+    names = sorted(names)
     rows = conn.execute(
-        "SELECT a.symbol, a.ratio_numerator, a.ratio_denominator FROM corporate_actions_log a "
-        "WHERE a.action_type = 'SPLIT' AND a.ex_date BETWEEN date(?1, ?2) AND date(?1, ?3) "
-        "AND a.ratio_numerator > 0 AND a.ratio_denominator > 0 "
-        "AND (a.symbol = ?4 OR NOT EXISTS (SELECT 1 FROM market_data_lake b "
-        "WHERE b.symbol = a.symbol AND b.trade_date BETWEEN date(?1, '-10 days') "
-        "AND date(?1, '+10 days')))",
-        (ex_date, "-" + near, "+" + near, symbol),
+        "SELECT ratio_numerator, ratio_denominator FROM corporate_actions_log "
+        "WHERE action_type = 'SPLIT' AND ex_date BETWEEN date(?, ?) AND date(?, ?) "
+        "AND ratio_numerator > 0 AND ratio_denominator > 0 "
+        f"AND symbol IN ({', '.join('?' * len(names))})",
+        (ex_date, "-" + near, ex_date, "+" + near, *names),
     ).fetchall()
-    return any(
-        abs(num / den / factor - 1) <= _SAME_SPLIT_FACTOR for _, num, den in rows
-    )
+    return any(abs(num / den / factor - 1) <= _SAME_SPLIT_FACTOR for num, den in rows)
 
 
-def load_actions(conn, wanted, the_market):
+def load_actions(conn, wanted, the_market, ref_dir=None):
     """Insert the actions the feed returned that are not stored yet.
 
     wanted is the feed's list of action rows (symbol, ex_date, action_type,
-    numerator, denominator, note). Returns (new, differing): the rows inserted, and the stored actions whose
+    numerator, denominator, note; optionally evidence_tier and evidence). A row with
+    an evidence_tier is left out when the same split is stored already (see
+    _same_split_stored; ref_dir is the market's reference folder, for the
+    stock's older names). Returns (new, differing): the rows inserted, and the stored actions whose
     ratios or note differ from the list (left unchanged).
     """
     new = differing = 0
@@ -257,7 +278,9 @@ def load_actions(conn, wanted, the_market):
                     differing += 1
                 continue
             tier = action.get("evidence_tier")
-            if tier and _same_split_stored(conn, symbol, ex_date, numerator / denominator):
+            if tier and _same_split_stored(
+                conn, _names_of(ref_dir, symbol), ex_date, numerator / denominator
+            ):
                 continue
             conn.execute(
                 "INSERT INTO corporate_actions_log (symbol, ex_date, action_type, "
@@ -530,7 +553,7 @@ def _corporate_actions(accounts, market, fetcher, loaded, the_market, ref_dir):
             date.fromisoformat(last) - timedelta(days=_ACTION_WINDOW_DAYS - 1)
         ).isoformat()
         new, differing = load_actions(
-            market, the_market.feeds.corporate_actions(fetcher, first, last), the_market
+            market, the_market.feeds.corporate_actions(fetcher, first, last), the_market, ref_dir
         )
         line = f"corporate actions {first} to {last}: {new} new"
         if differing:
