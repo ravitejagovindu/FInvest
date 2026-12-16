@@ -86,6 +86,8 @@ def run_backtest(
         "db_path": str(db_path),
         "ref_dir": str(data_dir / "reference"),
         "restricted_series": the_market.restricted_series,
+        "index_symbol": the_market.benchmark["symbol"],
+        "surveillance_lists": the_market.surveillance_lists,
     }
     folder = data_dir / "runs" / name
     chosen = _chosen(strategy)
@@ -100,7 +102,9 @@ def run_backtest(
         raise Refused(f"the start {start} is after the end {end}")
     if not db_path.is_file():
         raise Refused(f"there is no market database at {db_path}")
-    sessions = reader.sessions(market["db_path"], end, start, end)
+    sessions = reader.sessions(
+        market["db_path"], end, start, end, index_symbol=market["index_symbol"]
+    )
     if not sessions:
         raise Refused(f"there is no session from {start} to {end}")
 
@@ -264,7 +268,9 @@ def _run_session(
     # The session's surveillance set (None for a day with no stored list).
     universe = {
         **universe,
-        "surveillance": reader.surveillance(market["db_path"], session),
+        "surveillance": reader.surveillance(
+            market["db_path"], session, market["index_symbol"], market["surveillance_lists"]
+        ),
     }
     found = strategy.propose(session, market, universe)
     if picker is not None:

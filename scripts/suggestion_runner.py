@@ -151,6 +151,8 @@ def main(argv=None):
         "db_path": str(db_path),
         "ref_dir": str(folder / "reference"),
         "restricted_series": the_market.restricted_series,
+        "index_symbol": the_market.benchmark["symbol"],
+        "surveillance_lists": the_market.surveillance_lists,
     }
     settings = {
         "costs": dict(the_market.settings["costs"]),
@@ -319,7 +321,9 @@ def _propose(conn, session, strategy_ids, market, universe, reuse=False):
     """
     universe = {
         **universe,
-        "surveillance": reader.surveillance(market["db_path"], session),
+        "surveillance": reader.surveillance(
+            market["db_path"], session, market["index_symbol"], market["surveillance_lists"]
+        ),
     }
     for strategy_id in sorted(strategy_ids):
         if reuse and store.proposals(conn, session, strategy_id, market=market["name"]):
