@@ -116,6 +116,8 @@ class Snapshot:
         self._non_eq = {}
         # Day number to date text, one string shared by every bar of the day.
         self._text = {}
+        # {(names, index symbol, max gap): day numbers of the bars that follow a gap}
+        self._gaps = {}
         self._actions = sqlite3.connect(":memory:")
         try:
             uri = f"{Path(db_path).resolve().as_uri()}?mode=ro"
@@ -163,6 +165,36 @@ class Snapshot:
             if name in self._stocks and self._stocks[name].dates[0] <= last
         ]
         return self._text[min(found)] if found else None
+
+    def gap_end(self, names, as_of, index_symbol, max_gap):
+        """The date of the first bar after the last gap up to as_of, or None.
+
+        A gap is two bars under the names with more than max_gap of the index's
+        sessions between them. Found once per stock, for the whole copy.
+        """
+        key = (names, index_symbol, max_gap)
+        ends = self._gaps.get(key)
+        if ends is None:
+            ends = self._gaps[key] = self._find_gaps(names, index_symbol, max_gap)
+        position = bisect_right(ends, _number(as_of))
+        return self._text[ends[position - 1]] if position else None
+
+    def _find_gaps(self, names, index_symbol, max_gap):
+        if len(names) == 1:
+            stock = self._stocks.get(names[0])
+            days = stock.dates if stock is not None else ()
+        else:
+            days = sorted({d for n in names if n in self._stocks for d in self._stocks[n].dates})
+        index = self._stocks.get(index_symbol)
+        sessions = index.dates if index is not None else ()
+        ends = array("i")
+        for before, after in zip(days, islice(days, 1, None)):
+            # A gap of more sessions than max_gap is longer than that in days.
+            if after - before > max_gap and (
+                bisect_left(sessions, after) - bisect_right(sessions, before) > max_gap
+            ):
+                ends.append(after)
+        return ends
 
     def may_repeat(self, names):
         """Whether these names together could have two bars on one date."""

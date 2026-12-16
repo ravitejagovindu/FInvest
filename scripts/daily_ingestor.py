@@ -206,11 +206,57 @@ def _check_day(conn, day, parts, the_market):
 
 # ------------------------------------------------------- corporate actions
 
-def load_actions(conn, wanted, the_market):
+# A split found in the bars is the same as a stored one when a stored split of the
+# stock (under any of its names) is within this many days and a price factor within
+# this share of it.
+_SAME_SPLIT_DAYS = 5
+_SAME_SPLIT_FACTOR = 0.03
+
+
+def _names_of(ref_dir, symbol):
+    """The symbol and every name linked to it in the market's symbol_links.csv."""
+    names = {symbol}
+    path = Path(ref_dir) / _LINKS_FILE if ref_dir is not None else None
+    if path is None or not path.is_file():
+        return names
+    with open(path, newline="", encoding="utf-8-sig") as file:
+        pairs = [
+            ((row.get("old_symbol") or "").strip().upper(), (row.get("new_symbol") or "").strip().upper())
+            for row in csv.DictReader(file)
+        ]
+    grown = True
+    while grown:
+        grown = False
+        for old, new in pairs:
+            if (old in names) != (new in names):
+                names.update((old, new))
+                grown = True
+    return names
+
+
+def _same_split_stored(conn, names, ex_date, factor):
+    """Whether a split like this one is stored already: one of a name of the stock,
+    within a few days of ex_date and of about the same price factor."""
+    near = f"{_SAME_SPLIT_DAYS} days"
+    names = sorted(names)
+    rows = conn.execute(
+        "SELECT ratio_numerator, ratio_denominator FROM corporate_actions_log "
+        "WHERE action_type = 'SPLIT' AND ex_date BETWEEN date(?, ?) AND date(?, ?) "
+        "AND ratio_numerator > 0 AND ratio_denominator > 0 "
+        f"AND symbol IN ({', '.join('?' * len(names))})",
+        (ex_date, "-" + near, ex_date, "+" + near, *names),
+    ).fetchall()
+    return any(abs(num / den / factor - 1) <= _SAME_SPLIT_FACTOR for num, den in rows)
+
+
+def load_actions(conn, wanted, the_market, ref_dir=None):
     """Insert the actions the feed returned that are not stored yet.
 
     wanted is the feed's list of action rows (symbol, ex_date, action_type,
-    numerator, denominator, note). Returns (new, differing): the rows inserted, and the stored actions whose
+    numerator, denominator, note; optionally evidence_tier and evidence). A row with
+    an evidence_tier is left out when the same split is stored already (see
+    _same_split_stored; ref_dir is the market's reference folder, for the
+    stock's older names). Returns (new, differing): the rows inserted, and the stored actions whose
     ratios or note differ from the list (left unchanged).
     """
     new = differing = 0
@@ -231,12 +277,18 @@ def load_actions(conn, wanted, the_market):
                 if tuple(stored) != (numerator, denominator, note):
                     differing += 1
                 continue
+            tier = action.get("evidence_tier")
+            if tier and _same_split_stored(
+                conn, _names_of(ref_dir, symbol), ex_date, numerator / denominator
+            ):
+                continue
             conn.execute(
                 "INSERT INTO corporate_actions_log (symbol, ex_date, action_type, "
-                "ratio_numerator, ratio_denominator, notes, source, loaded_at) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                "ratio_numerator, ratio_denominator, notes, source, loaded_at, "
+                "evidence_tier, evidence) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (symbol, ex_date, kind, numerator, denominator, note,
-                 the_market.feeds.ACTIONS_SOURCE, stamp),
+                 the_market.feeds.ACTIONS_SOURCE, stamp, tier, action.get("evidence")),
             )
             new += 1
         conn.execute("COMMIT")
@@ -251,14 +303,48 @@ def load_actions(conn, wanted, the_market):
 _LINKS_FILE = "symbol_links.csv"
 
 
-def add_symbol_links(ref_dir, wanted):
+def _overlap(conn, old, new):
+    """Whether the two names have a bar on the same date."""
+    return conn.execute(
+        "SELECT 1 FROM market_data_lake a JOIN market_data_lake b "
+        "ON b.trade_date = a.trade_date WHERE a.symbol = ? AND b.symbol = ? LIMIT 1",
+        (old, new),
+    ).fetchone() is not None
+
+
+def drop_overlapping_links(ref_dir, conn):
+    """Remove from the market's symbol_links.csv every link whose two names have a
+    bar on the same date (the old ticker is another stock; the newest name holds
+    the history). Other lines stay as they are. Returns the removed (old, new) pairs."""
+    path = Path(ref_dir) / _LINKS_FILE
+    if not path.is_file():
+        return []
+    with open(path, "rb") as file:
+        text = file.read().decode("utf-8")
+    lines = text.splitlines(keepends=True)
+    kept, removed = [], []
+    for number, line in enumerate(lines):
+        fields = [part.strip().upper() for part in line.split(",")]
+        if number and len(fields) >= 2 and fields[0] and fields[1] and _overlap(conn, fields[0], fields[1]):
+            removed.append((fields[0], fields[1]))
+        else:
+            kept.append(line)
+    if removed:
+        with open(path, "wb") as file:
+            file.write("".join(kept).encode("utf-8"))
+    return removed
+
+
+def add_symbol_links(ref_dir, wanted, conn=None):
     """Add the feed's renames to the market's reference/symbol_links.csv.
 
     wanted is the feed's list of renames (old_symbol, new_symbol, date). A pair
     already in the file is not added again. A pair that cannot join the file's
     chains is skipped with a note, never an error: its old name already leads to
     another name, its new name was renamed on before (a re-used symbol, so another
-    company), or it would close a loop. Pairs are taken in date order. Returns
+    company), or it would close a loop. With conn (the market database), a pair
+    whose two names already have a bar on the same date is skipped with a note
+    too: the old ticker is another stock. Pairs are taken in date order. Returns
     (the number added, the notes).
     """
     path = Path(ref_dir) / _LINKS_FILE
@@ -274,6 +360,9 @@ def add_symbol_links(ref_dir, wanted):
     for link in sorted(wanted, key=lambda r: (r["date"], r["old_symbol"], r["new_symbol"])):
         old, new = link["old_symbol"].strip().upper(), link["new_symbol"].strip().upper()
         if not old or not new or old == new or successor.get(old) == new:
+            continue
+        if conn is not None and _overlap(conn, old, new):
+            notes.append(f"rename {old} to {new} ({link['date']}) skipped: both names have a bar on the same date ({old} is another stock)")
             continue
         if old in successor:
             notes.append(f"rename {old} to {new} ({link['date']}) skipped: {old} already leads to {successor[old]}")
@@ -382,10 +471,11 @@ def _run(accounts, market, cfg, requested, the_market, ref_dir):
         log(f"cannot load {requested}: the seal is at {sealed}")
         return 2
 
+    cleaned = _cleaned_line(market, the_market, ref_dir)
     fetcher = the_market.feeds.Fetcher(cfg["download_pause_seconds"], cfg["download_tries"])
     loaded = []  # [date, job_runs row id, message] of each day loaded
     code = _load_days(accounts, market, cfg, requested, sealed, fetcher, loaded, the_market)
-    _corporate_actions(accounts, market, fetcher, loaded, the_market, ref_dir)
+    _corporate_actions(accounts, market, fetcher, loaded, the_market, ref_dir, cleaned)
     return code
 
 
@@ -474,20 +564,34 @@ def _load_days(accounts, market, cfg, requested, sealed, fetcher, loaded, the_ma
     return 0
 
 
-def _links_line(ref_dir, fetcher, first, last, the_market):
+def _links_line(ref_dir, fetcher, first, last, the_market, market):
     """Add the span's renames to the market's symbol_links.csv; the text for the
     run's line (empty when the feed has none). A failure is only that text."""
     try:
         wanted = the_market.feeds.symbol_links(fetcher, first, last)
         if not wanted:
             return ""
-        added, notes = add_symbol_links(ref_dir, wanted)
+        added, notes = add_symbol_links(ref_dir, wanted, market)
         return f"; symbol links: {added} new" + "".join(f"; {note}" for note in notes)
     except Exception as exc:
         return f"; symbol links unavailable: {exc}"
 
 
-def _corporate_actions(accounts, market, fetcher, loaded, the_market, ref_dir):
+def _cleaned_line(market, the_market, ref_dir):
+    """When the market's settings say so, remove the overlapping rename links; the
+    text for the run's line (empty when none were removed). A failure is only that text."""
+    if not the_market.settings["data"]["drop_overlapping_links"]:
+        return ""
+    try:
+        removed = drop_overlapping_links(ref_dir, market)
+    except Exception as exc:
+        return f"; overlapping symbol links could not be removed: {exc}"
+    if not removed:
+        return ""
+    return f"; {len(removed)} overlapping symbol links removed: " + ", ".join(f"{o} to {n}" for o, n in removed)
+
+
+def _corporate_actions(accounts, market, fetcher, loaded, the_market, ref_dir, cleaned=""):
     """Load the corporate actions of the 7 days up to the seal, once per run.
 
     The result line goes on the row of the last day loaded, or only to the log
@@ -501,14 +605,15 @@ def _corporate_actions(accounts, market, fetcher, loaded, the_market, ref_dir):
             date.fromisoformat(last) - timedelta(days=_ACTION_WINDOW_DAYS - 1)
         ).isoformat()
         new, differing = load_actions(
-            market, the_market.feeds.corporate_actions(fetcher, first, last), the_market
+            market, the_market.feeds.corporate_actions(fetcher, first, last), the_market, ref_dir
         )
         line = f"corporate actions {first} to {last}: {new} new"
         if differing:
             line += f", {differing} already stored with other values (unchanged)"
-        line += _links_line(ref_dir, fetcher, first, last, the_market)
+        line += _links_line(ref_dir, fetcher, first, last, the_market, market)
     except Exception as exc:  # the loaded days stay loaded whatever happens here
         line = f"corporate actions unavailable: {exc}"
+    line += cleaned
     if not loaded:
         log(line)
         return

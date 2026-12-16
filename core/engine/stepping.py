@@ -129,7 +129,7 @@ def _without_bar(position, as_of, settings, market):
     db_path, ref_dir = market["db_path"], market["ref_dir"]
     count = settings["stale_exit_sessions"]
     # The last `count` sessions, today among them.
-    window = reader.sessions(db_path, as_of)[-count:]
+    window = reader.sessions(db_path, as_of, index_symbol=market["index_symbol"])[-count:]
     stale = len(window) == count and not reader.bars(
         db_path, ref_dir, position["symbol"], as_of, start=window[0]
     )

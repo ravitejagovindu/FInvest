@@ -20,7 +20,9 @@ The day, as DayParts:
   index_source  where the index rows came from
 
 Corporate actions come as a list of dicts: symbol, ex_date (ISO text),
-action_type, numerator, denominator (None when the action has no ratio), note.
+action_type, numerator, denominator (None when the action has no ratio), note;
+optionally evidence_tier and evidence (texts stored with the row; a row that has an
+evidence_tier is skipped by the loader when the same split is already stored).
 
 Symbol links come as a list of dicts: old_symbol, new_symbol, date (ISO text):
 the renames of a stock in a span. A market whose feed stores each company's whole

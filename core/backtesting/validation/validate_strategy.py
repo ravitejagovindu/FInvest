@@ -116,9 +116,11 @@ def _validate(strategy_id, strategy, backtest_dir, live_dir, runs, marks, live_c
         "db_path": str(db_path),
         "ref_dir": str(market_dir / "reference"),
         "restricted_series": the_market.restricted_series,
+        "index_symbol": the_market.benchmark["symbol"],
+        "surveillance_lists": the_market.surveillance_lists,
     }
     last = reader.sealed_through(db_path) or _FAR_FUTURE
-    every = reader.sessions(market["db_path"], last)
+    every = reader.sessions(market["db_path"], last, index_symbol=market["index_symbol"])
     if not every:
         raise CannotStart(f"there is no backtest data in {db_path}")
     tuned = strategy.TUNED_THROUGH

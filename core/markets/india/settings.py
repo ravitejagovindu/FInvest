@@ -46,6 +46,7 @@ _SCHEMA = {
         "min_listing_age_trading_days": checks.COUNT,
         "exclude_surveillance": checks.BOOL,
         "min_price": checks.NOT_NEGATIVE,
+        "max_gap_sessions": checks.COUNT_OR_ZERO,
     },
     "schedule": {
         "slots": _TIMES,
@@ -53,6 +54,9 @@ _SCHEMA = {
     },
     "validation": {
         "min_expectancy": checks.NUMBER,
+    },
+    "data": {
+        "drop_overlapping_links": checks.BOOL,
     },
 }
 
