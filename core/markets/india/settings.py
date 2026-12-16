@@ -55,6 +55,9 @@ _SCHEMA = {
     "validation": {
         "min_expectancy": checks.NUMBER,
     },
+    "data": {
+        "drop_overlapping_links": checks.BOOL,
+    },
 }
 
 PATH = Path(__file__).with_name("market.toml")

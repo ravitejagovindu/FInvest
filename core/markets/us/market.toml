@@ -19,5 +19,8 @@ max_gap_sessions = 60                 # a stock with no bar for more than this m
 slots = ["06:30", "17:30"]            # New York times (HH:MM) at which a pass runs, every day
 today_from = "17:00"                  # New York time from which today's session counts as due
 
+[data]
+drop_overlapping_links = true        # each pass removes the rename links whose two names have a bar on the same date (the old name is another stock)
+
 [validation]
 min_expectancy = 0.0                  # expectancy gate: average net profit per trade above this, in dollars

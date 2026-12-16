@@ -23,5 +23,8 @@ max_gap_sessions = 0                  # a stock with no bar for more than this m
 slots = ["19:30", "06:00"]            # India times (HH:MM) at which a pass runs, every day
 today_from = "19:00"                  # India time from which today's session counts as due
 
+[data]
+drop_overlapping_links = false       # each pass removes the rename links whose two names have a bar on the same date (the old name is another stock)
+
 [validation]
 min_expectancy = 0.0                  # expectancy gate: average net profit per trade above this, in the market's currency (India: rupees)
