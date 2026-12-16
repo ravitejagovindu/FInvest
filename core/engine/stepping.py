@@ -33,9 +33,7 @@ def step_position(position, as_of, is_new, exit_settings, settings, market):
     db_path, ref_dir = market["db_path"], market["ref_dir"]
     symbol = position["symbol"]
     start = date.fromisoformat(as_of) - timedelta(days=_HISTORY_DAYS)
-    history = reader.bars(
-        db_path, ref_dir, symbol, as_of, start=start, overlap=market["rename_overlap"]
-    )
+    history = reader.bars(db_path, ref_dir, symbol, as_of, start=start)
     if not history or history[-1].trade_date != as_of:
         return _without_bar(position, as_of, settings, market)
     bar = history[-1]
@@ -133,8 +131,7 @@ def _without_bar(position, as_of, settings, market):
     # The last `count` sessions, today among them.
     window = reader.sessions(db_path, as_of, index_symbol=market["index_symbol"])[-count:]
     stale = len(window) == count and not reader.bars(
-        db_path, ref_dir, position["symbol"], as_of, start=window[0],
-        overlap=market["rename_overlap"],
+        db_path, ref_dir, position["symbol"], as_of, start=window[0]
     )
     if not stale:
         return Stepped(position, None, 0.0, [NO_BAR_POSITION_NOT_STEPPED])

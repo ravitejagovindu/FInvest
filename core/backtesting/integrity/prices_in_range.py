@@ -12,10 +12,7 @@ def check(history, market, slippage_pct):
     db_path, ref_dir = market["db_path"], market["ref_dir"]
     found = []
     for fill in history["fills"]:
-        bars = reader.bars(
-            db_path, ref_dir, fill.symbol, fill.date, start=fill.date,
-            overlap=market["rename_overlap"],
-        )
+        bars = reader.bars(db_path, ref_dir, fill.symbol, fill.date, start=fill.date)
         if not bars:  # a stale exit: no bar to compare with
             continue
         low = bars[-1].low * (1 - slippage_pct / 100)

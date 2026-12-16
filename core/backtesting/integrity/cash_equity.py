@@ -109,9 +109,7 @@ def _fraction_limit(symbols, day, market):
     db_path, ref_dir = market["db_path"], market["ref_dir"]
     limit = 0.0
     for symbol in sorted(symbols):
-        bars = reader.bars(
-            db_path, ref_dir, symbol, day, overlap=market["rename_overlap"]
-        )
+        bars = reader.bars(db_path, ref_dir, symbol, day)
         if len(bars) < 2 or bars[-1].trade_date != day:
             continue
         actions = reader.corporate_actions(

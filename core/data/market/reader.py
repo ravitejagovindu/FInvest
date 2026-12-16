@@ -259,8 +259,7 @@ def symbols(db_path, ref_dir, as_of, index_symbol=None):
     return sorted({chains.get(name, (name,))[-1] for name in found})
 
 
-def bars(db_path, ref_dir, symbol, as_of, start=None, max_gap=0, index_symbol=None,
-         overlap="refuse"):
+def bars(db_path, ref_dir, symbol, as_of, start=None, max_gap=0, index_symbol=None):
     """The bars of a stock from start (or its first bar), oldest first.
 
     Prices are adjusted for every split and bonus with an ex-date on or before
@@ -268,9 +267,7 @@ def bars(db_path, ref_dir, symbol, as_of, start=None, max_gap=0, index_symbol=No
     have a bar on the same date. max_gap is the market's gap rule (0 = off):
     when the stock went more than max_gap sessions of the index (index_symbol,
     default the home market's benchmark) with no bar, the bars before that gap
-    are left out. overlap is the market's rename_overlap: "refuse" raises
-    DuplicateBarsError for a date on which two names both have a bar; "newest"
-    keeps the newest name's bar on such a date and ignores the older ones.
+    are left out.
     """
     as_of = _day(as_of)
     names = _chain(ref_dir, symbol)
@@ -300,12 +297,9 @@ def bars(db_path, ref_dir, symbol, as_of, start=None, max_gap=0, index_symbol=No
         actions = snapshot.query_actions(action_sql, values)
         dated = snapshot.dated_symbols(names, as_of) if snapshot.may_repeat(names) else ()
 
-    if overlap == "newest":
-        rows = _newest_only(rows, names)
-    else:
-        duplicates = _duplicates(names, dated)
-        if duplicates:
-            raise DuplicateBarsError(duplicates)
+    duplicates = _duplicates(names, dated)
+    if duplicates:
+        raise DuplicateBarsError(duplicates)
 
     # Walk back from the newest bar, taking in each action once its ex-date is
     # later than the bar.
@@ -426,13 +420,10 @@ def traded_in_series(db_path, ref_dir, symbol, trade_date, as_of, series):
     return found is not None
 
 
-def rename_duplicates(db_path, ref_dir, as_of, overlap="refuse"):
-    """Every date on which two linked symbols both have a bar; none when the
-    market's rename_overlap is "newest" (the newest name's bar is used then)."""
+def rename_duplicates(db_path, ref_dir, as_of):
+    """Every date on which two linked symbols both have a bar."""
     as_of = _day(as_of)
     found = []
-    if overlap == "newest":
-        return found
     snapshot = _snapshot(db_path, as_of)
     if snapshot is not None:
         for names in rename_chains(ref_dir).values():
@@ -620,20 +611,6 @@ def _chain_index(chains):
 def _chain(ref_dir, symbol):
     name = symbol.strip().upper()
     return _chain_index(rename_chains(ref_dir)).get(name, (name,))
-
-
-def _newest_only(rows, names):
-    """The bars (rows ordered by date, then symbol; the symbol is the last field)
-    with, on a date where several names have one, only the newest name's."""
-    if len(names) < 2:
-        return rows
-    rank = {name: place for place, name in enumerate(names)}
-    kept = {}
-    for row in rows:
-        old = kept.get(row[0])
-        if old is None or rank[row[6]] > rank[old[6]]:
-            kept[row[0]] = row
-    return [kept[day] for day in sorted(kept)]
 
 
 def _duplicates(names, dated_symbols):

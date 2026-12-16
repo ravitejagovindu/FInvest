@@ -44,7 +44,6 @@ _SCHEMA = {
         "exclude_surveillance": checks.BOOL,
         "min_price": checks.NOT_NEGATIVE,
         "max_gap_sessions": checks.COUNT_OR_ZERO,
-        "rename_overlap": (str, "newest or refuse", lambda v: v in ("newest", "refuse")),
     },
     "schedule": {
         "slots": _TIMES,

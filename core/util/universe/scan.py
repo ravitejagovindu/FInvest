@@ -10,7 +10,7 @@ from .eligibility import is_eligible
 def eligible_stocks(as_of, market, universe, history_days):
     """The stocks eligible on as_of, as [(symbol, bars)] in the reader's order.
 
-    market is {"db_path", "ref_dir", "index_symbol", "rename_overlap"}; universe is {"adtv_window_days",
+    market is {"db_path", "ref_dir", "index_symbol"}; universe is {"adtv_window_days",
     "min_adtv", "turnover_unit_size", "min_listing_age_trading_days", "exclude_surveillance",
     "min_price", "max_gap_sessions", "surveillance"}. Each stock's bars run from history_days calendar days
     before as_of to as_of. A stock counts when it has bars, the last dated
@@ -24,7 +24,7 @@ def eligible_stocks(as_of, market, universe, history_days):
     for symbol in reader.symbols(db_path, ref_dir, as_of, index_symbol):
         bars = reader.bars(
             db_path, ref_dir, symbol, as_of, start=start,
-            max_gap=max_gap, index_symbol=index_symbol, overlap=market["rename_overlap"],
+            max_gap=max_gap, index_symbol=index_symbol,
         )
         if not bars or bars[-1].trade_date != as_of:
             continue
