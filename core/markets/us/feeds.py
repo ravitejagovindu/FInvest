@@ -25,6 +25,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from datetime import date, timedelta
+from fractions import Fraction
 
 from ..feeds_contract import DayParts
 from . import benchmark as _benchmark
@@ -57,6 +58,19 @@ _FAR_FEWER = 0.5
 _LOOKUP_MIN_CLOSE = 3.0
 _LOOKUP_MIN_VALUE = 3_000_000
 _RECENT_DAYS = 60
+
+# Splits found in the bars: the days before the span read so that its first day has a
+# session before it; the daily move (a share of the close) that makes a stock worth
+# comparing its raw and split-adjusted bars; the step in the adjustment that counts
+# as a split; the smallest close (raw or adjusted) a step is trusted on, because the
+# adjusted closes are rounded to cents; the days around a listed split in which a
+# split found in the bars is the same split.
+_STEP_LOOKBACK_DAYS = 14
+_JUMP = 0.10
+_STEP = 0.10
+_STEP_MIN_CLOSE = 0.5
+_SAME_SPLIT_DAYS = 5
+EVIDENCE_TIER = "adjusted bars"
 
 _LISTED = ("NYSE", "NASDAQ", "AMEX")
 _BAR_FIELDS = ("o", "h", "l", "c")
@@ -354,15 +368,16 @@ class Fetcher:
             raise FeedRefused("the calendar reply is not a list")
         return [entry["date"] for entry in reply]
 
-    def _bars(self, symbols, first, last):
-        """{symbol: [bar, ...]} for the symbols from first to last (ISO dates)."""
+    def _bars(self, symbols, first, last, adjustment="raw"):
+        """{symbol: [bar, ...]} for the symbols from first to last (ISO dates);
+        adjustment is Alpaca's: raw, or split (adjusted for splits only)."""
         found = {}
         for start in range(0, len(symbols), _CHUNK):
             chunk = symbols[start:start + _CHUNK]
             for part in self.pages(
                 _DATA_HOST, "/v2/stocks/bars",
                 {"symbols": ",".join(chunk), "timeframe": "1Day", "start": first, "end": last,
-                 "adjustment": "raw", "feed": "sip", "asof": self.asof(), "limit": 10000},
+                 "adjustment": adjustment, "feed": "sip", "asof": self.asof(), "limit": 10000},
                 lambda reply: reply.get("bars") or {},
             ):
                 for symbol, bars in part.items():
@@ -403,6 +418,25 @@ class Fetcher:
                 },
             )
 
+    def split_steps(self, first, last):
+        """The splits Alpaca's own bars show with an ex date from first to last (ISO
+        dates), as action rows with the evidence tier: where a stock's split-adjusted
+        close and raw close stop keeping their ratio from one session to the next, the
+        ratio's step is a split on that session. Only stocks whose raw close moved
+        by a big share on some day are compared (the other bars cannot hold a split).
+        Rows are not checked against the listed actions: see corporate_actions."""
+        start = (date.fromisoformat(first) - timedelta(days=_STEP_LOOKBACK_DAYS)).isoformat()
+        raw = self._bars(self.candidates(first, last), start, last)
+        kept = dict(_one_per_company(raw, self._assets))
+        movers = sorted(s for s, series in kept.items() if _moved(series))
+        if not movers:
+            return []
+        adjusted = self._bars(movers, start, last, "split")
+        found = []
+        for symbol in movers:
+            found.extend(_steps(symbol, kept[symbol], adjusted.get(symbol, []), first, last))
+        return found
+
     def day(self, day):
         """(tradable rows, the SPY row or None) of the day. NoSession for a day not
         in the market calendar, FetchError when Alpaca cannot be read."""
@@ -428,6 +462,55 @@ def _one_per_company(bars, assets):
         if key not in best or order < best[key][0]:
             best[key] = (order, symbol, series)
     return sorted((symbol, series) for _, symbol, series in best.values())
+
+
+def _closes(series):
+    """{ISO day: close} of the bars that traded, in the way the days are loaded."""
+    return {
+        bar["t"][:10]: float(bar["c"]) for bar in series
+        if bar.get("v", 0) > 0 and all(bar.get(f, 0) > 0 for f in _BAR_FIELDS)
+    }
+
+
+def _moved(series):
+    """Whether the raw close moved by more than _JUMP between two sessions."""
+    closes = [close for _, close in sorted(_closes(series).items())]
+    return any(abs(now / before - 1) > _JUMP for before, now in zip(closes, closes[1:]))
+
+
+def _steps(symbol, raw, adjusted, first, last):
+    """The split rows of one stock: see Fetcher.split_steps."""
+    raw, adjusted = _closes(raw), _closes(adjusted)
+    days = sorted(set(raw) & set(adjusted))
+    found = []
+    for before, now in zip(days, days[1:]):
+        if not first <= now <= last:
+            continue
+        closes = (raw[before], adjusted[before], raw[now], adjusted[now])
+        if min(closes) < _STEP_MIN_CLOSE:
+            continue
+        # adjusted = raw times the factor of the splits after the day; the price
+        # factor of a split is the factor before it over the factor after it.
+        factor = (adjusted[before] / raw[before]) / (adjusted[now] / raw[now])
+        if abs(factor - 1) <= _STEP:
+            continue
+        ratio = Fraction(factor).limit_denominator(100)
+        if abs(float(ratio) / factor - 1) <= 0.03:
+            numerator, denominator = float(ratio.numerator), float(ratio.denominator)
+        else:
+            numerator, denominator = round(factor, 4), 1.0
+        kind = "forward" if numerator < denominator else "reverse"
+        found.append({
+            "symbol": symbol, "ex_date": now, "action_type": "SPLIT",
+            "numerator": numerator, "denominator": denominator,
+            "note": f"{kind} split {denominator:g} for {numerator:g} (found in the adjusted bars)",
+            "evidence_tier": EVIDENCE_TIER,
+            "evidence": (
+                f"raw close {raw[before]:g} on {before} and {raw[now]:g} on {now}; "
+                f"split-adjusted close {adjusted[before]:g} and {adjusted[now]:g}"
+            ),
+        })
+    return found
 
 
 def _action_row(kind, item):
@@ -521,12 +604,34 @@ def checks(parts, previous):
 def corporate_actions(fetcher, first, last):
     """The corporate actions of stocks with an ex date from first to last (ISO
     dates, both included) as the contract's rows. Raises FetchError when Alpaca
-    cannot be read."""
+    cannot be read.
+
+    Then the splits Alpaca's own bars show that its list lacks (evidence tier
+    "adjusted bars"): a split of the same stock within a few days of one the list
+    holds is that split, not a new one."""
     wanted = {}
     for month in fetcher.months(first, last):
         for row in month["actions"]:
             if first <= row["ex_date"] <= last and fetcher.is_stock(row["symbol"]):
                 wanted.setdefault((row["symbol"], row["ex_date"], row["action_type"]), row)
+    found = fetcher.split_steps(first, last)
+    if found:
+        # The list as it stands a few days either side of the span.
+        around = timedelta(days=_SAME_SPLIT_DAYS)
+        near_first = (date.fromisoformat(first) - around).isoformat()
+        near_last = (date.fromisoformat(last) + around).isoformat()
+        listed = [
+            (row["symbol"], date.fromisoformat(row["ex_date"]))
+            for month in fetcher.months(near_first, near_last)
+            for row in month["actions"] if row["action_type"] == "SPLIT"
+        ]
+        for row in found:
+            ex_date = date.fromisoformat(row["ex_date"])
+            if not any(
+                symbol == row["symbol"] and abs((day - ex_date).days) <= _SAME_SPLIT_DAYS
+                for symbol, day in listed
+            ):
+                wanted.setdefault((row["symbol"], row["ex_date"], "SPLIT"), row)
     return list(wanted.values())
 
 

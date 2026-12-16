@@ -206,6 +206,31 @@ def _check_day(conn, day, parts, the_market):
 
 # ------------------------------------------------------- corporate actions
 
+# A split found in the bars is the same as a stored one when the stock's name has a
+# stored split within this many days and a price factor within this share of it.
+_SAME_SPLIT_DAYS = 5
+_SAME_SPLIT_FACTOR = 0.03
+
+
+def _same_split_stored(conn, symbol, ex_date, factor):
+    """Whether a split like this one is stored already: one of the same symbol, or of
+    a symbol with no bar around then (the stock's older name: its bars are stored
+    under the newest), within a few days of ex_date and of about the same factor."""
+    near = f"{_SAME_SPLIT_DAYS} days"
+    rows = conn.execute(
+        "SELECT a.symbol, a.ratio_numerator, a.ratio_denominator FROM corporate_actions_log a "
+        "WHERE a.action_type = 'SPLIT' AND a.ex_date BETWEEN date(?1, ?2) AND date(?1, ?3) "
+        "AND a.ratio_numerator > 0 AND a.ratio_denominator > 0 "
+        "AND (a.symbol = ?4 OR NOT EXISTS (SELECT 1 FROM market_data_lake b "
+        "WHERE b.symbol = a.symbol AND b.trade_date BETWEEN date(?1, '-10 days') "
+        "AND date(?1, '+10 days')))",
+        (ex_date, "-" + near, "+" + near, symbol),
+    ).fetchall()
+    return any(
+        abs(num / den / factor - 1) <= _SAME_SPLIT_FACTOR for _, num, den in rows
+    )
+
+
 def load_actions(conn, wanted, the_market):
     """Insert the actions the feed returned that are not stored yet.
 
@@ -231,12 +256,16 @@ def load_actions(conn, wanted, the_market):
                 if tuple(stored) != (numerator, denominator, note):
                     differing += 1
                 continue
+            tier = action.get("evidence_tier")
+            if tier and _same_split_stored(conn, symbol, ex_date, numerator / denominator):
+                continue
             conn.execute(
                 "INSERT INTO corporate_actions_log (symbol, ex_date, action_type, "
-                "ratio_numerator, ratio_denominator, notes, source, loaded_at) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                "ratio_numerator, ratio_denominator, notes, source, loaded_at, "
+                "evidence_tier, evidence) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (symbol, ex_date, kind, numerator, denominator, note,
-                 the_market.feeds.ACTIONS_SOURCE, stamp),
+                 the_market.feeds.ACTIONS_SOURCE, stamp, tier, action.get("evidence")),
             )
             new += 1
         conn.execute("COMMIT")
