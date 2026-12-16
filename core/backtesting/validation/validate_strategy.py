@@ -117,6 +117,7 @@ def _validate(strategy_id, strategy, backtest_dir, live_dir, runs, marks, live_c
         "ref_dir": str(market_dir / "reference"),
         "restricted_series": the_market.restricted_series,
         "index_symbol": the_market.benchmark["symbol"],
+        "rename_overlap": the_market.settings["universe"]["rename_overlap"],
         "surveillance_lists": the_market.surveillance_lists,
     }
     last = reader.sealed_through(db_path) or _FAR_FUTURE

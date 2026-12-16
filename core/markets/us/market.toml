@@ -14,6 +14,7 @@ min_listing_age_trading_days = 252    # minimum listing age in trading days
 exclude_surveillance = false          # the US has no surveillance lists
 min_price = 5.0                       # minimum last close, in dollars
 max_gap_sessions = 60                 # a stock with no bar for more than this many sessions starts again after the gap (a re-used ticker is a new stock; 0: rule off)
+rename_overlap = "newest"             # two names of one renamed stock with a bar on the same date: "refuse" stops with an error, "newest" uses the newest name's bar
 
 [schedule]
 slots = ["06:30", "17:30"]            # New York times (HH:MM) at which a pass runs, every day

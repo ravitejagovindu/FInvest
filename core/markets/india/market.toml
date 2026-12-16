@@ -18,6 +18,7 @@ min_listing_age_trading_days = 252    # minimum listing age in trading days
 exclude_surveillance = true           # a stock on an NSE surveillance list (ASM or GSM) that day is not eligible
 min_price = 0.0                       # minimum last close, in the market's currency (0.0: no minimum)
 max_gap_sessions = 0                  # a stock with no bar for more than this many sessions starts again after the gap (0: rule off)
+rename_overlap = "refuse"             # two names of one renamed stock with a bar on the same date: "refuse" stops with an error, "newest" uses the newest name's bar
 
 [schedule]
 slots = ["19:30", "06:00"]            # India times (HH:MM) at which a pass runs, every day

@@ -26,7 +26,9 @@ def fill_ticket(ticket, as_of, account, equity, cash, held, exit_settings, setti
         db_path, ref_dir, symbol, as_of, as_of, market["restricted_series"]
     ):
         return _blocked(ticket, "RESTRICTED_SERIES_AT_FILL", cash)
-    today = reader.bars(db_path, ref_dir, symbol, as_of, start=as_of)
+    today = reader.bars(
+        db_path, ref_dir, symbol, as_of, start=as_of, overlap=market["rename_overlap"]
+    )
     if not today or held:
         return _blocked(ticket, "NO_BAR_OR_ALREADY_HELD", cash)
     yesterday = date.fromisoformat(as_of) - timedelta(days=1)

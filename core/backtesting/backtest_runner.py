@@ -87,6 +87,7 @@ def run_backtest(
         "ref_dir": str(data_dir / "reference"),
         "restricted_series": the_market.restricted_series,
         "index_symbol": the_market.benchmark["symbol"],
+        "rename_overlap": the_market.settings["universe"]["rename_overlap"],
         "surveillance_lists": the_market.surveillance_lists,
     }
     folder = data_dir / "runs" / name
