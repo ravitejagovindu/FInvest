@@ -10,23 +10,29 @@ from .eligibility import is_eligible
 def eligible_stocks(as_of, market, universe, history_days):
     """The stocks eligible on as_of, as [(symbol, bars)] in the reader's order.
 
-    market is {"db_path", "ref_dir"}; universe is {"adtv_window_days",
+    market is {"db_path", "ref_dir", "index_symbol"}; universe is {"adtv_window_days",
     "min_adtv", "turnover_unit_size", "min_listing_age_trading_days", "exclude_surveillance",
-    "min_price", "surveillance"}. Each stock's bars run from history_days calendar days
+    "min_price", "max_gap_sessions", "surveillance"}. Each stock's bars run from history_days calendar days
     before as_of to as_of. A stock counts when it has bars, the last dated
     as_of, and passes is_eligible. Nothing is written.
     """
     db_path, ref_dir = market["db_path"], market["ref_dir"]
-    index_first = reader.sessions(db_path, as_of)[0]
+    index_symbol, max_gap = market["index_symbol"], universe["max_gap_sessions"]
+    index_first = reader.sessions(db_path, as_of, index_symbol=index_symbol)[0]
     start = date.fromisoformat(as_of) - timedelta(days=history_days)
     found = []
-    for symbol in reader.symbols(db_path, ref_dir, as_of):
-        bars = reader.bars(db_path, ref_dir, symbol, as_of, start=start)
+    for symbol in reader.symbols(db_path, ref_dir, as_of, index_symbol):
+        bars = reader.bars(
+            db_path, ref_dir, symbol, as_of, start=start,
+            max_gap=max_gap, index_symbol=index_symbol,
+        )
         if not bars or bars[-1].trade_date != as_of:
             continue
         if not is_eligible(
             is_fund=reader.is_fund(ref_dir, symbol),
-            first_bar=reader.first_bar_date(db_path, ref_dir, symbol, as_of),
+            first_bar=reader.first_bar_date(
+                db_path, ref_dir, symbol, as_of, max_gap, index_symbol
+            ),
             as_of=as_of,
             index_first=index_first,
             own_sessions=len(bars),

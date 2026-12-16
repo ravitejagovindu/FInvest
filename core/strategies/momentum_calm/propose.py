@@ -19,21 +19,21 @@ _Entry = namedtuple("_Entry", "symbol score adtv close momentum atr stop sigma")
 def propose(as_of, market, universe):
     """The stocks to buy on as_of, best first.
 
-    market is {"db_path", "ref_dir"}; universe is {"adtv_window_days",
+    market is {"db_path", "ref_dir", "index_symbol"}; universe is {"adtv_window_days",
     "min_adtv", "turnover_unit_size", "min_listing_age_trading_days", "exclude_surveillance",
-    "min_price", "surveillance"} (surveillance: the session's set of listed symbols, or
+    "min_price", "max_gap_sessions", "surveillance"} (surveillance: the session's set of listed symbols, or
     None). Each proposal is a dict with
     symbol, rank, reference_price, stop and details (JSON text). Empty when
     as_of is not a signal day or the calendar is shorter than ret_long sessions.
     """
     db_path, ref_dir = market["db_path"], market["ref_dir"]
-    if not is_signal_day(db_path, as_of):
+    if not is_signal_day(db_path, as_of, market["index_symbol"]):
         return []
-    calendar = reader.sessions(db_path, as_of)
+    calendar = reader.sessions(db_path, as_of, index_symbol=market["index_symbol"])
     if len(calendar) < PARAMS["ret_long"]:
         return []
     window_start = calendar[-PARAMS["ret_long"]]
-    seen = _seen(db_path, ref_dir, as_of, universe, window_start)
+    seen = _seen(market, as_of, universe, window_start)
     if not seen:
         return []
     median, calm = ranking.calm_cut({name: s.sigma for name, s in seen.items()})
@@ -42,9 +42,8 @@ def propose(as_of, market, universe):
     return [_proposal(rank, entry, median) for rank, entry in best]
 
 
-def _seen(db_path, ref_dir, as_of, universe, window_start):
+def _seen(market, as_of, universe, window_start):
     """The eligible stocks with enough history, as {symbol: _Seen}."""
-    market = {"db_path": db_path, "ref_dir": ref_dir}
     found = {}
     for symbol, bars in universe_rules.eligible_stocks(
         as_of, market, universe, HISTORY_DAYS

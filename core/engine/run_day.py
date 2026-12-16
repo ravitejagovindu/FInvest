@@ -29,7 +29,7 @@ def run_day(
     as_of = str(as_of)
     if previous_day is not None:
         previous_day = str(previous_day)
-        _check_next_session(market["db_path"], previous_day, as_of)
+        _check_next_session(market["db_path"], previous_day, as_of, market["index_symbol"])
     ref_dir = market["ref_dir"]
     changes = {
         "tickets": [],
@@ -114,8 +114,8 @@ def run_day(
     return changes
 
 
-def _check_next_session(db_path, previous_day, as_of):
-    found = reader.sessions(db_path, as_of, start=previous_day)
+def _check_next_session(db_path, previous_day, as_of, index_symbol):
+    found = reader.sessions(db_path, as_of, start=previous_day, index_symbol=index_symbol)
     if found != [previous_day, as_of]:
         raise ValueError(
             f"{as_of} is not the session right after {previous_day}; "

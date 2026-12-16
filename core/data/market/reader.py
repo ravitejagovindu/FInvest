@@ -113,16 +113,18 @@ def holidays(db_path):
     return {row[0] for row in rows if row[0]}
 
 
-def _complete_snapshots(conn):
+def _complete_snapshots(conn, lists=None):
     """The snapshots that have an OK log row for every surveillance list, oldest
-    first, as (snapshot date, the latest fetched_at of those rows)."""
-    marks = _marks(SURVEILLANCE_LISTS)
+    first, as (snapshot date, the latest fetched_at of those rows). lists are the
+    market's lists (default the home market's)."""
+    lists = SURVEILLANCE_LISTS if lists is None else tuple(lists)
+    marks = _marks(lists)
     rows = conn.execute(
         "SELECT snapshot_date, MAX(fetched_at) FROM surveillance_log "
         f"WHERE status = 'OK' AND list IN ({marks}) "
         "GROUP BY snapshot_date HAVING COUNT(DISTINCT list) = ? "
         "ORDER BY snapshot_date",
-        (*SURVEILLANCE_LISTS, len(SURVEILLANCE_LISTS)),
+        (*lists, len(lists)),
     ).fetchall()
     return [(row[0], row[1] or "") for row in rows]
 
@@ -144,7 +146,7 @@ def _index(index_symbol):
     return _home().benchmark["symbol"] if index_symbol is None else index_symbol
 
 
-def surveillance(db_path, session, index_symbol=None):
+def surveillance(db_path, session, index_symbol=None, lists=None):
     """The symbols on any surveillance list (ASM_LT, ASM_ST, GSM) for a session,
     or None when there is no complete snapshot for it.
 
@@ -154,16 +156,19 @@ def surveillance(db_path, session, index_symbol=None):
     date with every list fetched before the market opens (SURVEILLANCE_OPEN).
     With no next session yet, any later one. A snapshot is complete when every
     list has an OK log row for its date. Always read from the file, never from a
-    copy in memory. A file without the tables gives None.
+    copy in memory. A file without the tables gives None. lists are the market's
+    surveillance lists (default the home market's); a market with none gets None.
     """
     session = _day(session)
     index_symbol = _index(index_symbol)
+    if lists is not None and not lists:
+        return None
     path = Path(db_path)
     if not path.is_file():
         return None
     try:
         with closing(_connect(path)) as conn:
-            complete = _complete_snapshots(conn)
+            complete = _complete_snapshots(conn, lists)
             if not complete:
                 return None
             if any(day == session for day, _ in complete):
@@ -254,12 +259,15 @@ def symbols(db_path, ref_dir, as_of, index_symbol=None):
     return sorted({chains.get(name, (name,))[-1] for name in found})
 
 
-def bars(db_path, ref_dir, symbol, as_of, start=None):
+def bars(db_path, ref_dir, symbol, as_of, start=None, max_gap=0, index_symbol=None):
     """The bars of a stock from start (or its first bar), oldest first.
 
     Prices are adjusted for every split and bonus with an ex-date on or before
     as_of; volume stays raw. Raises DuplicateBarsError if two linked symbols
-    have a bar on the same date.
+    have a bar on the same date. max_gap is the market's gap rule (0 = off):
+    when the stock went more than max_gap sessions of the index (index_symbol,
+    default the home market's benchmark) with no bar, the bars before that gap
+    are left out.
     """
     as_of = _day(as_of)
     names = _chain(ref_dir, symbol)
@@ -298,6 +306,9 @@ def bars(db_path, ref_dir, symbol, as_of, start=None):
     pending = [(action[0], _factor(names[-1], *action)) for action in actions]
     factor = 1.0
     result = []
+    cut = _gap_end(db_path, names, as_of, snapshot, max_gap, index_symbol)
+    if cut is not None:
+        rows = [row for row in rows if row[0] >= cut]
     for trade_date, open_, high, low, close, volume, traded_as in reversed(rows):
         while pending and pending[-1][0] > trade_date:
             factor *= pending.pop()[1]
@@ -353,11 +364,17 @@ def corporate_actions(db_path, ref_dir, symbol, after, as_of, include_dividends=
     return result
 
 
-def first_bar_date(db_path, ref_dir, symbol, as_of):
-    """The date of the stock's first bar, or None if it has none yet."""
+def first_bar_date(db_path, ref_dir, symbol, as_of, max_gap=0, index_symbol=None):
+    """The date of the stock's first bar, or None if it has none yet.
+
+    With the gap rule (max_gap, see bars) it is the first bar after the last gap.
+    """
     names = _chain(ref_dir, symbol)
     as_of = _day(as_of)
     snapshot = _snapshot(db_path, as_of)
+    cut = _gap_end(db_path, names, as_of, snapshot, max_gap, index_symbol)
+    if cut is not None:
+        return cut
     if snapshot is not None:
         return snapshot.first_date(names, as_of)
     rows = _query(
@@ -482,6 +499,41 @@ def sector(ref_dir, symbol):
         if name in mapped:
             return mapped[name]
     return f"UNMAPPED:{names[-1]}"
+
+
+def _gap_end(db_path, names, as_of, snapshot, max_gap, index_symbol):
+    """The date of the first bar after the last gap up to as_of, or None.
+
+    A gap is two bars of the stock (under any of its names) with more than
+    max_gap sessions of the index between them. None when the rule is off
+    (max_gap 0) or the stock has no gap.
+    """
+    if not max_gap:
+        return None
+    index_symbol = _index(index_symbol)
+    if snapshot is not None:
+        return snapshot.gap_end(names, as_of, index_symbol, max_gap)
+    marks = _marks(names)
+    with closing(_connect(db_path)) as conn:
+        found = conn.execute(
+            "SELECT trade_date, before FROM ("
+            "SELECT trade_date, LAG(trade_date) OVER (ORDER BY trade_date) AS before "
+            "FROM (SELECT DISTINCT trade_date FROM market_data_lake "
+            f"WHERE symbol IN ({marks}) AND trade_date <= ?)) "
+            "WHERE before IS NOT NULL AND julianday(trade_date) - julianday(before) > ? "
+            "ORDER BY trade_date",
+            (*names, as_of, max_gap),
+        ).fetchall()
+        cut = None
+        for trade_date, before in found:
+            between = conn.execute(
+                "SELECT COUNT(*) FROM market_data_lake "
+                "WHERE symbol = ? AND trade_date > ? AND trade_date < ?",
+                (index_symbol, before, trade_date),
+            ).fetchone()[0]
+            if between > max_gap:
+                cut = trade_date
+    return cut
 
 
 def _day(value):
