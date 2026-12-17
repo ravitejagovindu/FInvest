@@ -16,8 +16,8 @@ min_price = 5.0                       # minimum last close, in dollars
 max_gap_sessions = 60                 # a stock with no bar for more than this many sessions starts again after the gap (a re-used ticker is a new stock; 0: rule off)
 
 [schedule]
-slots = ["06:30", "17:30"]            # New York times (HH:MM) at which a pass runs, every day
-today_from = "17:00"                  # New York time from which today's session counts as due
+slots = ["01:00", "06:30"]            # New York times (HH:MM) at which a pass runs, every day
+same_day = false                      # a run loads every missing day up to yesterday, never today (Alpaca's free plan refuses today's last 15 minutes)
 
 [data]
 drop_overlapping_links = true        # each pass removes the rename links whose two names have a bar on the same date (the old name is another stock)

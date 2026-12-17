@@ -93,7 +93,7 @@ def require_set_up(data_dir, the_market):
 def market_today_from(name=markets.HOME):
     """The market's [schedule] today_from: its time (HH:MM) from which today's
     session counts as due."""
-    return markets.market(name).settings["schedule"]["today_from"]
+    return markets.today_from(markets.market(name))
 
 
 def market_dir(data_dir, name=markets.HOME):
