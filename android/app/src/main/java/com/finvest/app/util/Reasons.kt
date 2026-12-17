@@ -23,6 +23,7 @@ object Reasons {
         "RESTRICTED_SERIES" to "Not trading in the normal segment", // also RESTRICTED_SERIES_AT_FILL
         "NO_BAR_OR_ALREADY_HELD" to "No price that day, or already held",
         "STOP_HIT" to "Stop hit",
+        "NOT_PICKED" to "Not picked at review",
         "SYMBOL_NO_BARS" to "No prices for a long time",
     )
 

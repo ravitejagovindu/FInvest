@@ -283,7 +283,7 @@ def _run_session(
     if found:
         store.save_proposals(conn, strategy.ID, session, found)
     for symbol, value in registry.given_notes(
-        strategy, session, market, universe, found
+        strategy, session, market, universe, found, {p["symbol"] for p in positions}
     ).items():
         notes[symbol] = (session, value)
     proposals = [row._asdict() for row in store.proposals(conn, session, strategy.ID)]
