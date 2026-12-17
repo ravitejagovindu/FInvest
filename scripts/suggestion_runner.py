@@ -271,6 +271,15 @@ def run(conn, market, settings, universe, failures=None, only=None):
                 market,
                 universe,
                 reuse=only is not None,
+                held={
+                    sid: {
+                        p.symbol
+                        for account, ids in live
+                        if sid in ids
+                        for p in store.open_positions(conn, account["account_id"])
+                    }
+                    for sid in {sid for _, ids in live for sid in ids}
+                },
             )
             by_strategy = {
                 sid: [
@@ -316,12 +325,13 @@ def _sessions_to_do(conn, account, loaded):
     ]
 
 
-def _propose(conn, session, strategy_ids, market, universe, reuse=False):
+def _propose(conn, session, strategy_ids, market, universe, reuse=False, held=None):
     """Each strategy proposes once for the session; a non-empty answer is saved.
 
     With reuse, a strategy that already has proposals stored for the session
     does not propose again. The universe gets the session's surveillance set
-    (None when the session has no complete snapshot: nothing is excluded).
+    (None when the session has no complete snapshot: nothing is excluded). held
+    is {strategy id: the symbols its accounts hold}, for the strategy's notes.
     """
     universe = {
         **universe,
@@ -336,7 +346,8 @@ def _propose(conn, session, strategy_ids, market, universe, reuse=False):
         if found:
             store.save_proposals(conn, strategy_id, session, found, market=market["name"])
         given = registry.given_notes(
-            _STRATEGIES[strategy_id], session, market, universe, found
+            _STRATEGIES[strategy_id], session, market, universe, found,
+            (held or {}).get(strategy_id, ()),
         )
         if given:
             store.save_notes(conn, strategy_id, session, given, market["name"])
