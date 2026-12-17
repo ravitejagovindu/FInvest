@@ -392,7 +392,7 @@ def add_symbol_links(ref_dir, wanted, conn=None):
 
 def the_market_schedule(name):
     """The market's today_from (HH:MM), as the ingestor's setting of that name."""
-    return {"today_from": markets.market(name).settings["schedule"]["today_from"]}
+    return {"today_from": markets.today_from(markets.market(name))}
 
 
 def due_dates(sealed, today, clock, today_from):
@@ -532,6 +532,9 @@ def _load_days(accounts, market, cfg, requested, sealed, fetcher, loaded, the_ma
                 break
             except the_market.feeds.DayError as exc:
                 failure = exc
+                if getattr(exc, "final", False):
+                    log(f"{day}: not retried now: {exc}")
+                    break
             except Exception as exc:  # anything unexpected fails the day, not the pass
                 failure = the_market.feeds.DayError(
                     "INGEST_FAILED", f"{type(exc).__name__}: {exc}"

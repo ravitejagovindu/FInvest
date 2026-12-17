@@ -77,11 +77,14 @@ _BAR_FIELDS = ("o", "h", "l", "c")
 
 
 class DayError(Exception):
-    """A day could not be loaded. cause is the job_runs outcome."""
+    """A day could not be loaded. cause is the job_runs outcome. final is True when
+    trying again now cannot help (Alpaca refused the request): the run ends the
+    day's attempt at once and the next run tries the day again."""
 
-    def __init__(self, cause, message):
+    def __init__(self, cause, message, final=False):
         super().__init__(message)
         self.cause = cause
+        self.final = final
 
 
 class NotFound(Exception):
@@ -94,6 +97,10 @@ class FetchError(Exception):
 
 class FeedRefused(Exception):
     """A reply is not usable; nothing is written."""
+
+
+class Refused(FetchError):
+    """Alpaca answered HTTP 401 or 403; the message is Alpaca's own text."""
 
 
 class NoSession(Exception):
@@ -151,6 +158,23 @@ def drop_rule(asset):
 
 
 # ------------------------------------------------------------------ downloads
+
+
+def _alpaca_message(exc):
+    """Alpaca's own message text of an error reply (its "message" field, else the
+    reply's text), on one line and cut short."""
+    try:
+        text = exc.read().decode("utf-8", "replace").strip()
+    except Exception:
+        text = ""
+    try:
+        body = json.loads(text)
+        if isinstance(body, dict) and body.get("message"):
+            text = str(body["message"])
+    except ValueError:
+        pass
+    text = " ".join(text.split())
+    return text[:300] if text else str(exc.reason or "no message")
 
 
 class Fetcher:
@@ -216,7 +240,7 @@ class Fetcher:
                     raise NotFound(shown) from None
                 error = f"HTTP {exc.code}"
                 if exc.code in (401, 403):
-                    raise FetchError(f"Alpaca refused the key ({shown}: {error})") from None
+                    raise Refused(f"{shown}: {error}: {_alpaca_message(exc)}") from None
                 if exc.code not in (429,) and exc.code < 500:
                     raise FetchError(f"{shown}: {error}") from None
             except (urllib.error.URLError, OSError, ValueError) as exc:
@@ -387,7 +411,7 @@ class Fetcher:
     def _load_window(self, day):
         """Read the days from day on (a month at most, to the last finished one)
         into the cache."""
-        limit = clock.today() if clock.now().strftime("%H:%M") >= "16:30" else clock.today() - timedelta(days=1)
+        limit = clock.today() - timedelta(days=1)  # a run never reads today's session
         end = max(date.fromisoformat(day), min(date.fromisoformat(day) + timedelta(days=_WINDOW_DAYS - 1), limit))
         sessions = self._sessions_from(day, end.isoformat())
         for session in sessions:
@@ -565,6 +589,8 @@ def download_day(fetcher, day):
         tradable, spy = fetcher.day(day)
     except NoSession as exc:
         raise DayError("FILE_NOT_PUBLISHED", str(exc)) from None
+    except Refused as exc:
+        raise DayError("INGEST_FAILED", str(exc), final=True) from None
     except (FetchError, NotFound, FeedRefused) as exc:
         raise DayError("INGEST_FAILED", str(exc)) from None
     if not tradable and spy is None:

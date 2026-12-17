@@ -169,6 +169,13 @@ def market(name):
         raise ValueError(f"unknown market {name}") from None
 
 
+def today_from(the_market):
+    """The market's time (HH:MM) from which today's session counts as due: its
+    [schedule] today_from when its same_day is true, else "24:00" (never)."""
+    schedule = the_market.settings["schedule"]
+    return schedule["today_from"] if schedule["same_day"] else "24:00"
+
+
 # Round 5b: a market can be set up by typing its name, before it is enabled.
 # A typed name: a lower case letter first, then lower case letters, digits or _,
 # 2 to 31 characters. A name Windows keeps for devices cannot be a folder.

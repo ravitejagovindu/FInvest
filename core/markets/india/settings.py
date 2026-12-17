@@ -50,6 +50,7 @@ _SCHEMA = {
     },
     "schedule": {
         "slots": _TIMES,
+        "same_day": checks.BOOL,
         "today_from": _TIME,
     },
     "validation": {

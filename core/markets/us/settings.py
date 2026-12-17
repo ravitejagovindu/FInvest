@@ -47,7 +47,7 @@ _SCHEMA = {
     },
     "schedule": {
         "slots": _TIMES,
-        "today_from": _TIME,
+        "same_day": checks.BOOL,
     },
     "validation": {
         "min_expectancy": checks.NUMBER,

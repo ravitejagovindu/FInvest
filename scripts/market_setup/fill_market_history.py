@@ -46,7 +46,7 @@ def latest_finished_day(conn, the_market):
     market's clock (today only from the market's today_from)."""
     moment = the_market.clock.now()
     day = moment.date()
-    if moment.strftime("%H:%M") < the_market.settings["schedule"]["today_from"]:
+    if moment.strftime("%H:%M") < markets.today_from(the_market):
         day -= timedelta(days=1)
     while day.weekday() >= 5 or date_validator.holiday(conn, day.isoformat()) is not None:
         day -= timedelta(days=1)
