@@ -24,28 +24,48 @@ Sale = namedtuple("Sale", "fill trade proceeds")
 Stepped = namedtuple("Stepped", "position sale cash flags")
 
 
-def step_position(position, as_of, is_new, exit_settings, settings, market):
+def sell_pending(position, as_of, settings, market):
+    """Sell, at today's open, a position the exit rule decided to sell earlier.
+
+    Returns Stepped with the sale, or None when the position has no such
+    decision or its stock has no bar today (the decision then waits for the
+    next bar). A stop sits above the decision: if the open is at or below the
+    live stop, the sale is the stop's (STOP_HIT, GAP_THROUGH_STOP) and not the
+    rule's. The position passed in is not changed.
+    """
+    reason = position.get("pending_exit_reason")
+    if not reason:
+        return None
+    history = _history(position, as_of, market)
+    if not history or history[-1].trade_date != as_of:
+        return None
+    bar = history[-1]
+    position, cash, flags = _with_actions(position, history, as_of, market)
+    stop = position["live_stop"]
+    if bar.open <= stop:
+        gapped = [GAP_THROUGH_STOP] if bar.open < stop else []
+        sale = close_position(position, as_of, bar.open, STOP_HIT, settings, market, gapped)
+    else:
+        gapped = []
+        sale = close_position(position, as_of, bar.open, reason, settings, market)
+    return Stepped(position, sale, cash + sale.proceeds, flags + gapped)
+
+
+def step_position(position, as_of, is_new, exit_settings, settings, market, note=None):
     """Take one open position through today: stale exit, actions, then stepping.
 
-    A position that is new, filled today, has no corporate actions due. The
+    A position that is new, filled today, has no corporate actions due. note is
+    the strategy's latest note for the stock, as an exits.Note, or None. The
     position passed in is not changed.
     """
-    db_path, ref_dir = market["db_path"], market["ref_dir"]
-    symbol = position["symbol"]
-    start = date.fromisoformat(as_of) - timedelta(days=_HISTORY_DAYS)
-    history = reader.bars(db_path, ref_dir, symbol, as_of, start=start)
+    history = _history(position, as_of, market)
     if not history or history[-1].trade_date != as_of:
         return _without_bar(position, as_of, settings, market)
     bar = history[-1]
 
     cash, flags = 0.0, []
-    if not is_new and len(history) > 1:
-        # Due since the stock's previous bar, so that an action whose ex-date
-        # had no bar is not lost.
-        previous_bar = history[-2].trade_date
-        actions = reader.corporate_actions(db_path, ref_dir, symbol, previous_bar, as_of)
-        position, cash, flags = apply_actions(position, actions, bar.open)
-        position["flags"] = _add_flags(position["flags"], flags)
+    if not is_new:
+        position, cash, flags = _with_actions(position, history, as_of, market)
 
     stop = position["live_stop"]
     if bar.low <= stop:
@@ -55,25 +75,62 @@ def step_position(position, as_of, is_new, exit_settings, settings, market):
         )
         return Stepped(position, sale, cash + sale.proceeds, flags + gapped)
 
+    context = exits.Context(
+        exits.Held(
+            position["entry_date"],
+            position["entry_price"],
+            position["days_held"] + 1,
+            stop,
+            json.loads(position["exit_state"]),
+        ),
+        [
+            exits.Bar(b.trade_date, b.open, b.high, b.low, b.close, b.volume_raw)
+            for b in history
+        ],
+        as_of,
+        note,
+    )
     result = exits.step(
         position["exit_rule"],
         exit_settings[position["strategy_id"]]["params"],
-        stop,
-        json.loads(position["exit_state"]),
-        bar.close,
-        [b.high for b in history],
-        [b.low for b in history],
-        [b.close for b in history],
+        context,
     )
     position = dict(position)
     position["days_held"] += 1
     position["last_close"] = bar.close
-    if result.new_stop is not None and result.new_stop > stop:
-        position["live_stop"] = result.new_stop
+    if result.stop > stop:
+        position["live_stop"] = result.stop
+    if result.sell is not None:
+        position["pending_exit_shares"] = position["shares_remaining"]
+        position["pending_exit_reason"] = result.sell
     position["exit_state"] = json.dumps(result.state)
     position["trailing_reference"] = result.state.get("highest_close")
     position["flags"] = _add_flags(position["flags"], result.flags)
     return Stepped(position, None, cash, flags + list(result.flags))
+
+
+def _history(position, as_of, market):
+    """The stock's adjusted bars to as_of, a fixed span of calendar days."""
+    start = date.fromisoformat(as_of) - timedelta(days=_HISTORY_DAYS)
+    return reader.bars(
+        market["db_path"], market["ref_dir"], position["symbol"], as_of, start=start
+    )
+
+
+def _with_actions(position, history, as_of, market):
+    """The position with its due splits and bonuses applied, the cash paid for
+    fractional shares and the flags raised. history has a bar today."""
+    if len(history) < 2:
+        return position, 0.0, []
+    # Due since the stock's previous bar, so that an action whose ex-date had no
+    # bar is not lost.
+    previous_bar = history[-2].trade_date
+    actions = reader.corporate_actions(
+        market["db_path"], market["ref_dir"], position["symbol"], previous_bar, as_of
+    )
+    position, cash, flags = apply_actions(position, actions, history[-1].open)
+    position["flags"] = _add_flags(position["flags"], flags)
+    return position, cash, flags
 
 
 def close_position(
