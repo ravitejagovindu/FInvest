@@ -131,6 +131,9 @@ def run_backtest(
             reader.load_into_memory(
                 market["db_path"], market["ref_dir"], end, market["restricted_series"]
             )
+        # The strategy's latest note on each stock, {symbol: (date, value)}: kept
+        # in memory for the run (an account's are stored, by the suggestion runner).
+        notes = {}
         try:
             for previous_day, session in zip((None, *sessions), sessions):
                 _run_session(
@@ -144,6 +147,7 @@ def run_backtest(
                     market,
                     chosen,
                     picker,
+                    notes,
                 )
             if in_memory:
                 return _in_memory_summary(conn, account)
@@ -251,6 +255,7 @@ def _run_session(
     market,
     strategy,
     picker,
+    notes,
 ):
     """One session: propose, run the Engine, and save the day once."""
     account_id = account["account_id"]
@@ -277,6 +282,10 @@ def _run_session(
         found = picker(strategy, session, found, market, universe)
     if found:
         store.save_proposals(conn, strategy.ID, session, found)
+    for symbol, value in registry.given_notes(
+        strategy, session, market, universe, found
+    ).items():
+        notes[symbol] = (session, value)
     proposals = [row._asdict() for row in store.proposals(conn, session, strategy.ID)]
     changes = engine.run_day(
         session,
@@ -288,6 +297,7 @@ def _run_session(
         {strategy.ID: strategy.EXIT},
         settings,
         market,
+        notes,
     )
     if is_last:
         changes = engine.close_all(session, positions, changes, settings, market)

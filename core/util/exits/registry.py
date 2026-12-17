@@ -26,13 +26,18 @@ def initial_state(name, entry_price):
     return _rule(name).initial_state(entry_price)
 
 
-def step(name, params, live_stop, state, close, highs, lows, closes):
-    """Move the rule on by one day.
+def step(name, params, context):
+    """Move the rule on by one day: its Step for the Context given.
 
-    close is the day's close; highs, lows and closes are the recent adjusted
-    bars, oldest first.
+    The rule's answer is checked here, so that the engine can rely on it: stop
+    is a number, sell is None or a non-empty text.
     """
-    return _rule(name).step(params, live_stop, state, close, highs, lows, closes)
+    result = _rule(name).step(params, context)
+    if isinstance(result.stop, bool) or not isinstance(result.stop, (int, float)):
+        raise ValueError(f"exit rule {name!r} gave the stop {result.stop!r}, not a price")
+    if result.sell is not None and not (isinstance(result.sell, str) and result.sell):
+        raise ValueError(f"exit rule {name!r} gave the sell reason {result.sell!r}")
+    return result
 
 
 def apply_price_factor(name, state, factor):

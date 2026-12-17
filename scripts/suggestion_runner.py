@@ -279,6 +279,9 @@ def run(conn, market, settings, universe, failures=None, only=None):
                 ]
                 for sid in {sid for _, ids in live for sid in ids}
             }
+            notes_by_strategy = {
+                sid: store.latest_notes(conn, sid, session, name) for sid in by_strategy
+            }
         except Exception as exc:  # no proposals, so no account can run this session
             for account, _ in live:
                 stop(account["account_id"], session, exc)
@@ -293,6 +296,7 @@ def run(conn, market, settings, universe, failures=None, only=None):
                     exit_settings,
                     settings,
                     market,
+                    notes_by_strategy[ids[0]],
                 )
             except Exception as exc:  # one account failing does not stop the others
                 stop(account["account_id"], session, exc)
@@ -331,9 +335,16 @@ def _propose(conn, session, strategy_ids, market, universe, reuse=False):
         found = _STRATEGIES[strategy_id].propose(session, market, universe)
         if found:
             store.save_proposals(conn, strategy_id, session, found, market=market["name"])
+        given = registry.given_notes(
+            _STRATEGIES[strategy_id], session, market, universe, found
+        )
+        if given:
+            store.save_notes(conn, strategy_id, session, given, market["name"])
 
 
-def _run_account_day(conn, account, session, proposals, exit_settings, settings, market):
+def _run_account_day(
+    conn, account, session, proposals, exit_settings, settings, market, notes
+):
     """One account's session: load its state, run the Engine with the account's
     own costs, save the day."""
     account_id = account["account_id"]
@@ -361,6 +372,7 @@ def _run_account_day(conn, account, session, proposals, exit_settings, settings,
         exit_settings,
         settings,
         market,
+        notes,
     )
     store.save_day(conn, account_id, session, changes)
 

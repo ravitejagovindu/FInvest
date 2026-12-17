@@ -70,6 +70,16 @@ _LAYOUT = (
         PRIMARY KEY (strategy_id, signal_date, symbol)
     )""",
     "CREATE INDEX IF NOT EXISTS proposals_by_date ON proposals (signal_date)",
+    # A strategy's notes on stocks, one value (JSON text) per stock and day. The
+    # table is the same in every layout and is made in a file that lacks it.
+    """CREATE TABLE IF NOT EXISTS notes (
+        strategy_id TEXT NOT NULL,
+        market TEXT NOT NULL,
+        note_date TEXT NOT NULL,
+        symbol TEXT NOT NULL,
+        value TEXT NOT NULL,
+        PRIMARY KEY (strategy_id, market, note_date, symbol)
+    )""",
     """CREATE TABLE IF NOT EXISTS tickets (
         ticket_id TEXT NOT NULL PRIMARY KEY,
         account_id TEXT NOT NULL REFERENCES accounts (account_id),
@@ -1253,6 +1263,43 @@ def save_proposals(conn, strategy_id, signal_date, proposals, market=None):
                 _insert(conn, "proposals", columns, _owned(proposal, key))
 
     _in_transaction(conn, work)
+
+
+def save_notes(conn, strategy_id, note_date, notes, market):
+    """Store a strategy's notes for a date, once.
+
+    notes is {symbol: value}; a value is anything json can write. If the
+    strategy already has notes stored for that date in that market, nothing
+    changes.
+    """
+    key = (strategy_id, market, str(note_date))
+
+    def work(conn):
+        stored = conn.execute(
+            "SELECT symbol FROM notes WHERE strategy_id = ? AND market = ? "
+            "AND note_date = ?",
+            key,
+        ).fetchone()
+        if stored is None:
+            for symbol, value in notes.items():
+                conn.execute(
+                    "INSERT INTO notes (strategy_id, market, note_date, symbol, value) "
+                    "VALUES (?, ?, ?, ?, ?)",
+                    (*key, symbol, json.dumps(value, sort_keys=True)),
+                )
+
+    _in_transaction(conn, work)
+
+
+def latest_notes(conn, strategy_id, as_of, market):
+    """The strategy's newest note for each stock, dated on or before as_of, as
+    {symbol: (date, value)}."""
+    rows = conn.execute(
+        "SELECT symbol, note_date, value FROM notes WHERE strategy_id = ? "
+        "AND market = ? AND note_date <= ? ORDER BY note_date",
+        (strategy_id, market, str(as_of)),
+    ).fetchall()
+    return {row.symbol: (row.note_date, json.loads(row.value)) for row in rows}
 
 
 def clear_history(conn, account_id):

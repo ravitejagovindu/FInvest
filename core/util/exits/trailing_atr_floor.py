@@ -29,22 +29,26 @@ def _trailing_initial_state(entry_price):
     return {"highest_close": entry_price}
 
 
-def _trailing_step(params, live_stop, state, close, highs, lows, closes):
-    atr_mult = params["atr_mult"]
-    floor_pct = params["floor_pct"]
+def _trailing_step(params, context):
+    # Gives the stop only; it never says sell.
+    held = context.position
+    highs = [bar.high for bar in context.bars]
+    lows = [bar.low for bar in context.bars]
+    closes = [bar.close for bar in context.bars]
+    close = closes[-1]
     atr = indicators.atr(highs, lows, closes, period=params["atr_period"])
 
-    highest = max(state["highest_close"], close)
-    distance = floor_pct / 100 * highest
+    highest = max(held.state["highest_close"], close)
+    distance = params["floor_pct"] / 100 * highest
     flags = ()
     if atr is None:
         flags = (ATR_UNAVAILABLE,)
     else:
-        distance = max(atr_mult * atr, distance)
+        distance = max(params["atr_mult"] * atr, distance)
     candidate = highest - distance
 
-    new_stop = candidate if candidate > live_stop else None
-    return Step(new_stop, {**state, "highest_close": highest}, flags)
+    stop = candidate if candidate > held.live_stop else held.live_stop
+    return Step(stop, None, {**held.state, "highest_close": highest}, flags)
 
 
 def _trailing_apply_price_factor(state, factor):
