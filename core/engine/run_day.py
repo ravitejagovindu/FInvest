@@ -16,6 +16,7 @@ def run_day(
     tickets,
     proposals,
     exit_settings,
+    sizing_settings,
     settings,
     market,
     notes=None,
@@ -27,7 +28,9 @@ def run_day(
     holds the cash after that day and the account's limits. positions and
     tickets are the open positions and pending tickets as table rows. notes is
     the strategy's latest note for each stock it has given one for, as
-    {symbol: (date, value)}; the Engine hands each note to the exit rule of the
+    {symbol: (date, value)}; sizing_settings is {strategy_id: {"rule",
+    "params"}}, the sizing rule of each strategy, beside exit_settings; the
+    Engine hands each note to the exit rule of the
     stock's position and reads none. Nothing passed in is changed and nothing is
     written.
 
@@ -76,6 +79,7 @@ def run_day(
             cash,
             name in held,
             exit_settings,
+            sizing_settings,
             settings,
             market,
         )
@@ -119,7 +123,7 @@ def run_day(
     holdings = _holdings(still_open)
     equity = cash + holdings
     changes["tickets"].extend(
-        admit(proposals, as_of, account, equity, still_open, market)
+        admit(proposals, as_of, account, equity, still_open, sizing_settings, market)
     )
     changes["daily"].append(
         {

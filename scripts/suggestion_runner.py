@@ -213,6 +213,7 @@ def run(conn, market, settings, universe, failures=None, only=None):
             conn, sid, registry.describe(strategy)["version"]
         )
     exit_settings = {sid: strategy.EXIT for sid, strategy in _STRATEGIES.items()}
+    sizing_settings = {sid: registry.sizing(strategy) for sid, strategy in _STRATEGIES.items()}
     loaded = sorted(
         {row.run_date for row in store.job_runs(conn, status="SUCCESS", market=name)}
     )
@@ -303,6 +304,7 @@ def run(conn, market, settings, universe, failures=None, only=None):
                     session,
                     by_strategy[ids[0]],
                     exit_settings,
+                    sizing_settings,
                     settings,
                     market,
                     notes_by_strategy[ids[0]],
@@ -354,7 +356,7 @@ def _propose(conn, session, strategy_ids, market, universe, reuse=False, held=No
 
 
 def _run_account_day(
-    conn, account, session, proposals, exit_settings, settings, market, notes
+    conn, account, session, proposals, exit_settings, sizing_settings, settings, market, notes
 ):
     """One account's session: load its state, run the Engine with the account's
     own costs, save the day."""
@@ -381,6 +383,7 @@ def _run_account_day(
         tickets,
         proposals,
         exit_settings,
+        sizing_settings,
         settings,
         market,
         notes,
