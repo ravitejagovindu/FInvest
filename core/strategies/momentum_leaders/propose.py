@@ -5,12 +5,12 @@ import math
 from collections import namedtuple
 
 from core.data.market import reader
-from core.strategies.momentum_calm.signal_day import is_signal_day
 from core.util.exits import api as exits
 from core.util.indicators import api as indicators
 from core.util.universe import api as universe_rules
 
 from .config import DETAILS_ATR_PERIOD, EXIT, HISTORY_DAYS, PARAMS
+from .signal_day import is_signal_day
 
 PICKED = "picked"
 NOT_PICKED = "not picked"
