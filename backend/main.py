@@ -456,13 +456,23 @@ def refresh_strategies(user: dict = Depends(current_user)):
     return door.strategies(DATA_DIR, user)
 
 
+class ValidationAccount(BaseModel):
+    """The numbers of the accounts a validation creates (all required)."""
+    start_capital: float
+    risk_per_trade_pct: float
+    max_positions: int
+    max_total_risk_pct: float
+    max_sector_pct: float
+
+
 @app.post("/strategies/{strategy_id}/validate", status_code=202)
-def validate_strategy(strategy_id: str, market: Optional[str] = None,
+def validate_strategy(strategy_id: str, body: ValidationAccount, market: Optional[str] = None,
                       user: dict = Depends(current_user)):
     """Owner only: start a validation (backtest and validate) of a strategy in a
-    market in the background."""
+    market in the background, with the account numbers in the body."""
     market_name = door.market_named(market).name
-    door.validation_allowed(DATA_DIR, user, strategy_id, market_name)
+    account = body.model_dump()
+    door.validation_allowed(DATA_DIR, user, strategy_id, market_name, account)
     if BACKTEST_DIR is None:
         return _error(
             409, "no_backtest_dir",
@@ -475,6 +485,11 @@ def validate_strategy(strategy_id: str, market: Optional[str] = None,
             "--market", market_name,
             "--backtest-dir", str(Path(BACKTEST_DIR).resolve()),
             "--live-dir", str(Path(DATA_DIR).resolve()),
+            "--capital", str(account["start_capital"]),
+            "--risk-per-trade", str(account["risk_per_trade_pct"]),
+            "--max-positions", str(account["max_positions"]),
+            "--max-total-risk", str(account["max_total_risk_pct"]),
+            "--max-sector", str(account["max_sector_pct"]),
         ],
         VALIDATION_LOG,
     )

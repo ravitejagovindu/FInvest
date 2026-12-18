@@ -53,7 +53,7 @@ def market_named(name=None):
 def market_list():
     """Every market there is, in the config's order: name, label, currency
     (code, symbol, grouping, decimals), benchmark name, cost fields (key, label,
-    unit), the label of its restriction chip, whether it has restriction lists and
+    unit), its default backtest start capital, the label of its restriction chip, whether it has restriction lists and
     its time zone (IANA name)."""
     result = []
     for name in markets.names():
@@ -76,6 +76,7 @@ def market_list():
                 "restriction_label": one.restriction_label,
                 "has_lists": one.has_lists,
                 "time_zone": one.time_zone,
+                "backtest_start_capital": one.settings["backtest"]["start_capital"],
             }
         )
     return result

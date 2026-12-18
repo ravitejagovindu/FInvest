@@ -13,6 +13,7 @@ from pathlib import Path
 from core.data.accounts import api as accounts_api
 from core.data.accounts import store
 
+from .commands import check_account_numbers
 from .reads import (
     Invalid, NotFound, Refused, approved_for_current, connect, get_strategy, market_named,
     owner_only, require_set_up,
@@ -41,17 +42,24 @@ def _validation_running(data_dir):
     return accounts_api.is_locked(data_dir, accounts_api.VALIDATION_LOCK_FILE)
 
 
-def validation_allowed(data_dir, user, strategy_id, market_name=None):
+def validation_allowed(data_dir, user, strategy_id, market_name=None, account=None):
     """None when the owner may start a validation of the strategy in the market
     (default home) now; otherwise Refused (owner_only, market_not_set_up, strategy_inactive,
     already_approved, validation_running) or NotFound (strategy_not_found), or
-    Invalid (bad_market)."""
+    Invalid (bad_market).
+
+    account, when given, holds the five numbers the validation's accounts get
+    (start_capital, risk_per_trade_pct, max_positions, max_total_risk_pct,
+    max_sector_pct); they are checked with the rules of a new account, and a bad
+    one is Invalid (bad_start_capital, bad_max_positions, ...)."""
     the_market = market_named(market_name)
     with connect(data_dir) as conn:
         owner_only(conn, user)
         require_set_up(data_dir, the_market)
         row = _strategy(conn, strategy_id, the_market.name)
         _refuse_inactive(row)
+        if account is not None:
+            check_account_numbers(**account)
         if approved_for_current(row):
             raise Refused(
                 "already_approved",

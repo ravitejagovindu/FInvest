@@ -66,6 +66,23 @@ def _number(name, value, top=None):
         raise Invalid(f"bad_{name}", f"{name} must be a number {limit}")
 
 
+def check_account_numbers(
+    start_capital, risk_per_trade_pct, max_positions, max_total_risk_pct, max_sector_pct
+):
+    """The rules for an account's five numbers, shared by a new account and a
+    validation's accounts; Invalid with a plain reason for the first bad one."""
+    _number("start_capital", start_capital)
+    _number("risk_per_trade_pct", risk_per_trade_pct, 100)
+    _number("max_total_risk_pct", max_total_risk_pct, 100)
+    _number("max_sector_pct", max_sector_pct, 100)
+    if (
+        not isinstance(max_positions, int)
+        or isinstance(max_positions, bool)
+        or max_positions < 1
+    ):
+        raise Invalid("bad_max_positions", "max_positions must be a whole number, 1 or more")
+
+
 def create_account(
     data_dir,
     user,
@@ -98,16 +115,9 @@ def create_account(
     if not isinstance(name, str) or not name.strip():
         raise Refused("name_empty", "the name must not be empty")
     name = name.strip()
-    _number("start_capital", start_capital)
-    _number("risk_per_trade_pct", risk_per_trade_pct, 100)
-    _number("max_total_risk_pct", max_total_risk_pct, 100)
-    _number("max_sector_pct", max_sector_pct, 100)
-    if (
-        not isinstance(max_positions, int)
-        or isinstance(max_positions, bool)
-        or max_positions < 1
-    ):
-        raise Invalid("bad_max_positions", "max_positions must be a whole number, 1 or more")
+    check_account_numbers(
+        start_capital, risk_per_trade_pct, max_positions, max_total_risk_pct, max_sector_pct
+    )
 
     if costs is not None and not isinstance(costs, dict):
         raise Invalid("bad_costs", "costs must be an object of cost values")
