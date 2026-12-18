@@ -29,7 +29,7 @@ DETAILS_ATR_PERIOD = 14
 # day a slot is free, false buys only at the review.
 PARAMS = {"ret_long": 252, "ret_skip": 21, "min_closes": 240, "universe_size": 100,
           "traded_sessions": 60, "hold": 15, "spare": 5,
-          "fill_daily": False}
+          "fill_daily": True}
 # The sizing rule: each stock gets 100 / slots percent of the account's equity (see core.util.risks).
 SIZING = {"rule": "equal_weight", "params": {"slots": PARAMS["hold"]}}
 # review_exit with a wide emergency stop that never moves (roughly 25 to 35% below the buy).
