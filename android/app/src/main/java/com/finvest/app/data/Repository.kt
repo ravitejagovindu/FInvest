@@ -26,6 +26,7 @@ import com.finvest.app.net.StrategySummary
 import com.finvest.app.net.Suggestion
 import com.finvest.app.net.User
 import com.finvest.app.net.UserReset
+import com.finvest.app.net.ValidationAccount
 import com.finvest.app.net.ValidationStatus
 import com.finvest.app.util.Markets
 import kotlinx.coroutines.CancellationException
@@ -201,7 +202,8 @@ class Repository(private val saveCurrent: suspend (String?) -> Unit) {
     }
 
     /** POST /strategies/{id}/validate (owner only): starts a backtest and validation in a market. */
-    suspend fun validate(strategyId: String, market: String): Result<Started> = call { it.validate(strategyId, market) }
+    suspend fun validate(strategyId: String, market: String, account: ValidationAccount): Result<Started> =
+        call { it.validate(strategyId, account, market) }
 
     /** GET /strategies/{id}/validation (owner only). */
     suspend fun validation(strategyId: String, market: String): Result<ValidationStatus> =

@@ -20,6 +20,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -32,7 +33,9 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.finvest.app.net.ApiClient
 import com.finvest.app.net.Currency
 import com.finvest.app.net.StrategyDetail
+import com.finvest.app.net.Market
 import com.finvest.app.net.Validation
+import com.finvest.app.net.ValidationAccount
 import com.finvest.app.net.ValidationStatus
 import com.finvest.app.ui.AppViewModel
 import com.finvest.app.ui.components.ChoiceChip
@@ -49,6 +52,7 @@ import com.finvest.app.ui.components.NotSetUpCard
 import com.finvest.app.ui.components.FoilText
 import com.finvest.app.ui.components.HeroCard
 import com.finvest.app.ui.components.LiveDot
+import com.finvest.app.ui.components.LabeledField
 import com.finvest.app.ui.components.MarketDropdown
 import com.finvest.app.ui.components.ModeBadge
 import com.finvest.app.ui.components.PageFrame
@@ -120,7 +124,7 @@ fun StrategyPage(vm: AppViewModel, strategyId: String, startMarket: String?, onB
         }
         ValidationCard(s.validation, market?.currency ?: Markets.NO_CURRENCY, Markets.shortBenchmark(market?.benchmark?.name.orEmpty()))
         if (me?.isOwner == true && s.active && market != null) {
-            OwnerActions(vm, s, market.name, onChanged = { attempt++ }, onMarketSetup = onMarketSetup)
+            OwnerActions(vm, s, market, onChanged = { attempt++ }, onMarketSetup = onMarketSetup)
         }
         SectionHeader("Used by", if (s.accountsUsing.isEmpty()) null else "Tap to open the account")
         if (s.accountsUsing.isEmpty()) {
@@ -208,6 +212,9 @@ private fun ValidationCard(v: Validation?, currency: Currency, benchmark: String
             Text(it, style = FType.body.copy(fontWeight = FontWeight.SemiBold), color = c.text, modifier = Modifier.padding(top = 10.dp))
         }
         Text(ValidationWords.inSample(f?.inSample, currency, benchmark), style = muted, color = c.muted, modifier = Modifier.padding(top = 10.dp))
+        ValidationWords.testedWith(f?.account, currency)?.let {
+            Text(it, style = muted, color = c.muted, modifier = Modifier.padding(top = 6.dp))
+        }
     }
 }
 
@@ -244,14 +251,14 @@ class ValidationHolder(
         return result.getOrNull()
     }
 
-    /** POST validate; on success, refresh every few seconds until the run ends. */
-    fun start() {
+    /** POST validate with the account numbers; on success, refresh every few seconds until the run ends. */
+    fun start(account: ValidationAccount) {
         if (busy || running) return
         busy = true
         actionError = null
         notSetUp = false
         scope.launch {
-            vm.validate(strategyId, market)
+            vm.validate(strategyId, market, account)
                 .onSuccess { watch() }
                 .onFailure {
                     val failure = ApiClient.failureOf(it)
@@ -301,11 +308,19 @@ private fun rememberValidation(vm: AppViewModel, strategyId: String, market: Str
 
 /** Owner only: Backtest and validate with its progress, and Set status. */
 @Composable
-private fun OwnerActions(vm: AppViewModel, s: StrategyDetail, market: String, onChanged: () -> Unit, onMarketSetup: () -> Unit) {
+private fun OwnerActions(vm: AppViewModel, s: StrategyDetail, inMarket: Market, onChanged: () -> Unit, onMarketSetup: () -> Unit) {
     val c = FTheme.colors
     val scope = rememberCoroutineScope()
+    val market = inMarket.name
     val h = rememberValidation(vm, s.strategyId, market, onChanged)
     var confirmRun by remember { mutableStateOf(false) }
+    // The validation's account numbers: the market's start capital and the standard 1 / 12 / 15 / 15, each one changeable.
+    var capital by remember(market) { mutableStateOf(inMarket.backtestStartCapital?.let(ValidationWords::plain).orEmpty()) }
+    var risk by remember(market) { mutableStateOf("1") }
+    var hold by remember(market) { mutableStateOf("12") }
+    var total by remember(market) { mutableStateOf("15") }
+    var sector by remember(market) { mutableStateOf("15") }
+    val chosenAccount = ValidationWords.form(capital, risk, hold, total, sector)
     var approving by remember { mutableStateOf(false) }
     var statusBusy by remember { mutableStateOf(false) }
     var statusError by remember { mutableStateOf<String?>(null) }
@@ -391,9 +406,15 @@ private fun OwnerActions(vm: AppViewModel, s: StrategyDetail, market: String, on
                 "This can take a long time: two backtests and the random runs. The page shows its progress, and you can leave it meanwhile. The backtest status becomes Testing until it is approved again.",
                 style = FType.body.copy(fontSize = FType.body.fontSize * 0.93f), color = c.muted,
             )
+            Text("The accounts of the validation get these numbers; the result shows them.", style = FType.label.copy(fontWeight = FontWeight.Medium), color = c.muted)
+            LabeledField("Starting money", capital, { capital = it }, unit = inMarket.currency.symbol, keyboard = KeyboardType.Decimal)
+            LabeledField("Risk per trade (from entry)", risk, { risk = it }, unit = "%", keyboard = KeyboardType.Decimal)
+            LabeledField("Maximum holdings", hold, { hold = it }, unit = "stocks", keyboard = KeyboardType.Number)
+            LabeledField("Maximum total risk (from entry)", total, { total = it }, unit = "%", keyboard = KeyboardType.Decimal)
+            LabeledField("Maximum in one sector", sector, { sector = it }, unit = "%", keyboard = KeyboardType.Decimal)
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 SecondaryButton("Cancel", { confirmRun = false }, Modifier.weight(1f))
-                PrimaryButton("Start", { confirmRun = false; h.start() }, Modifier.weight(1f), enabled = !h.running && !h.busy)
+                PrimaryButton("Start", { confirmRun = false; chosenAccount?.let { h.start(it) } }, Modifier.weight(1f), enabled = chosenAccount != null && !h.running && !h.busy)
             }
         }
     }

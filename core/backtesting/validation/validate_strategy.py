@@ -24,7 +24,7 @@ from core.data.market import reader
 from core.markets import api as markets
 from core.strategies import registry
 
-from ..backtest_runner import Refused, registered, run_backtest
+from ..backtest_runner import ACCOUNT_DEFAULTS, Refused, registered, run_backtest
 from . import progress
 from .gates import api as gates
 
@@ -41,13 +41,18 @@ class CannotStart(Exception):
 
 
 def validate_strategy(strategy_id, backtest_dir, live_dir, runs=None, config_path=None,
-                      market_name=markets.HOME):
+                      market_name=markets.HOME, account=None):
     """Validate a strategy in a market and write the result to its row for that
     market in the live file.
 
     runs is the number of random-baseline runs; by default the config's
     [validation] random_runs. The gates' pass marks come from the same section
     and the market's own [validation] section.
+
+    account holds the five numbers every account of the validation gets
+    (start_capital, risk_per_trade_pct, max_positions, max_total_risk_pct,
+    max_sector_pct); a missing one is the market's start capital or the
+    backtest runner's default. They are saved with the result.
 
     Returns {"strategy_id", "version", "verdict", "figures"}. Raises
     CannotStart for an unknown strategy, a missing folder or file, a validation
@@ -68,6 +73,11 @@ def validate_strategy(strategy_id, backtest_dir, live_dir, runs=None, config_pat
     except ValueError as error:
         raise CannotStart(str(error)) from None
     marks = _marks(config, the_market)  # the gates' pass marks
+    account = {
+        "start_capital": the_market.settings["backtest"]["start_capital"],
+        **ACCOUNT_DEFAULTS,
+        **{key: value for key, value in (account or {}).items() if value is not None},
+    }
     live_costs = dict(the_market.settings["costs"])  # only used to upgrade the live accounts layout
     if runs is None:
         runs = marks["random_runs"]
@@ -85,7 +95,7 @@ def validate_strategy(strategy_id, backtest_dir, live_dir, runs=None, config_pat
         try:
             result = _validate(
                 strategy_id, strategy, backtest_dir, live_dir, runs, marks,
-                live_costs, config_path, track, the_market,
+                live_costs, config_path, track, the_market, account,
             )
         except BaseException as error:
             track.failed(str(error) or type(error).__name__)
@@ -95,7 +105,7 @@ def validate_strategy(strategy_id, backtest_dir, live_dir, runs=None, config_pat
 
 
 def _validate(strategy_id, strategy, backtest_dir, live_dir, runs, marks, live_costs,
-              config_path, track, the_market):
+              config_path, track, the_market, account):
     """The run itself, while holding the lock."""
     market_dir = backtest_dir / the_market.folder
     db_path = market_dir / "market.db"
@@ -141,7 +151,7 @@ def _validate(strategy_id, strategy, backtest_dir, live_dir, runs, marks, live_c
         if inside:
             track.step("In-sample backtest", done)
             run = _run_window(
-                strategy_id, "in", inside, backtest_dir, market, config_path, the_market
+                strategy_id, "in", inside, backtest_dir, market, config_path, the_market, account
             )
             in_figures = {g["gate"]: g["figure"] for g in _window_gates(run, marks)}
             done += 1
@@ -149,7 +159,7 @@ def _validate(strategy_id, strategy, backtest_dir, live_dir, runs, marks, live_c
         if outside:
             track.step("Out-of-sample backtest", done)
             run = _run_window(
-                strategy_id, "out", outside, backtest_dir, market, config_path, the_market
+                strategy_id, "out", outside, backtest_dir, market, config_path, the_market, account
             )
             done += 1
 
@@ -157,7 +167,7 @@ def _validate(strategy_id, strategy, backtest_dir, live_dir, runs, marks, live_c
                 track.step(f"Random run {k} of {runs}", done + k - 1)
 
             randoms = _random_returns(
-                strategy_id, outside, backtest_dir, market, runs, config_path, each_run
+                strategy_id, outside, backtest_dir, market, runs, config_path, each_run, account
             )
             done += runs
             track.step("Checking the gates", done)
@@ -173,7 +183,7 @@ def _validate(strategy_id, strategy, backtest_dir, live_dir, runs, marks, live_c
                 )
         else:
             track.step("Checking the gates", done)
-            reason = "no out-of-sample years"
+            reason = "no out-of-sample sessions"
     except Refused as error:
         raise CannotStart(f"the backtest refused a run: {error}") from None
 
@@ -193,6 +203,7 @@ def _validate(strategy_id, strategy, backtest_dir, live_dir, runs, marks, live_c
         ),
         "baseline": {"beaten": beaten, "runs": made},
         "reason": reason,
+        "account": account,
     }
     with closing(
         store.open_store(live_file, layout=_LIVE_LAYOUT, costs=live_costs)
@@ -213,13 +224,19 @@ def _config(config_path):
     return loader.load(config_path or Path(loader.__file__).with_name("shared.toml"))
 
 
-def _run_window(strategy_id, side, sessions, backtest_dir, market, config_path, the_market):
-    """Run one window as a normal backtest on its val account; its numbers."""
+def _run_window(strategy_id, side, sessions, backtest_dir, market, config_path, the_market,
+                account):
+    """Run one window as a normal backtest on its val account, made with the
+    account's numbers; its numbers."""
     name = f"val_{strategy_id}_{side}"
     # The validation's own run folder from an earlier validation is replaced.
     old = backtest_dir / the_market.folder / "runs" / name
     if old.is_dir():
         shutil.rmtree(old)
+    # An earlier validation's val account may hold other numbers: it starts afresh.
+    with closing(store.open_store(backtest_dir / the_market.folder / "accounts.db")) as conn:
+        if any(a.account_id == name for a in store.accounts(conn)):
+            store.delete_account(conn, name)
     outcome = run_backtest(
         name,
         sessions[0],
@@ -227,7 +244,7 @@ def _run_window(strategy_id, side, sessions, backtest_dir, market, config_path, 
         backtest_dir,
         name,
         config_path,
-        {},
+        dict(account),
         strategy=strategy_id,
         market_name=the_market.name,
     )
@@ -276,8 +293,9 @@ def _index_return_pct(market, sessions, the_market):
 
 
 def _random_returns(strategy_id, sessions, backtest_dir, market, runs, config_path,
-                    each_run=None):
-    """The returns of the random-pick runs over the window, seeds 1 to runs.
+                    each_run=None, account=None):
+    """The returns of the random-pick runs over the window, seeds 1 to runs,
+    each on an account with the validation's numbers.
 
     each_run(k), when given, is called before run k starts."""
     cache = {}
@@ -296,7 +314,7 @@ def _random_returns(strategy_id, sessions, backtest_dir, market, runs, config_pa
                 backtest_dir,
                 f"val_{strategy_id}_random",
                 config_path,
-                {},
+                dict(account or {}),
                 strategy=strategy_id,
                 picker=gates.picker(seed, cache),
                 in_memory=True,

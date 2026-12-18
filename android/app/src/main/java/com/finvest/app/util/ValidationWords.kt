@@ -1,6 +1,7 @@
 package com.finvest.app.util
 
 import com.finvest.app.net.Currency
+import com.finvest.app.net.ValidationAccount
 import com.finvest.app.net.ValidationBaseline
 import com.finvest.app.net.ValidationGate
 import com.finvest.app.net.Validation
@@ -101,9 +102,35 @@ object ValidationWords {
         return if (start == end) start else "$start → $end"
     }
 
-    /** The reason with its first letter capitalised: "No out-of-sample years". */
+    /** The reason with its first letter capitalised: "No out-of-sample sessions". */
     fun reason(reason: String?): String? =
         reason?.trim()?.takeIf { it.isNotEmpty() }?.replaceFirstChar { it.uppercaseChar() }
+
+    /** What the validation's accounts had, "Tested with $10,000 · 15 positions · risk per trade 1% · total risk 100% · sector 100%"; null when it was not saved. */
+    fun testedWith(account: ValidationAccount?, currency: Currency): String? {
+        if (account == null) return null
+        return "Tested with ${Format.money(account.startCapital, currency)} · " +
+            "${account.maxPositions} ${if (account.maxPositions == 1) "position" else "positions"} · " +
+            "risk per trade ${Format.number(account.riskPerTradePct)}% · " +
+            "total risk ${Format.number(account.maxTotalRiskPct)}% · " +
+            "sector ${Format.number(account.maxSectorPct)}%"
+    }
+
+    /** A form number as text, without a trailing ".0": 1000000.0 is "1000000", 0.5 is "0.5". */
+    fun plain(value: Double): String = java.math.BigDecimal.valueOf(value).stripTrailingZeros().toPlainString()
+
+    /** The form's fields as the numbers to send, with the new-account form's ranges (numbers above 0, positions 1 or more); null while one is not valid. */
+    fun form(capital: String, risk: String, positions: String, totalRisk: String, sector: String): ValidationAccount? {
+        fun num(s: String) = s.trim().replace(",", "").toDoubleOrNull()?.takeIf { it.isFinite() && it > 0 }
+        val hold = positions.trim().toIntOrNull()?.takeIf { it >= 1 }
+        return ValidationAccount(
+            startCapital = num(capital) ?: return null,
+            riskPerTradePct = num(risk) ?: return null,
+            maxPositions = hold ?: return null,
+            maxTotalRiskPct = num(totalRisk) ?: return null,
+            maxSectorPct = num(sector) ?: return null,
+        )
+    }
 
     /** The in-sample figures in one line, for reference. */
     fun inSample(figures: Map<String, Double?>?, currency: Currency, benchmark: String): String {

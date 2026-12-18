@@ -1,7 +1,10 @@
 """The command line: python -m core.backtesting.validation.
 
 python -m core.backtesting.validation --strategy <id> --backtest-dir <Backtest_Data>
-    --live-dir <Live_Data> [--market <name>] [--runs N]
+    --live-dir <Live_Data> [--market <name>] [--runs N] [--capital X]
+    [--risk-per-trade X] [--max-positions N] [--max-total-risk X] [--max-sector X]
+
+A number not given is the market's start capital or 1 / 12 / 15 / 15.
 
 Exit 0 when a result was written (passed or not), 2 when it cannot start.
 """
@@ -27,11 +30,23 @@ def main(arguments=None):
         "--runs", type=int, default=None,
         help="random runs (default: the config's [validation] random_runs)",
     )
+    parser.add_argument("--capital", type=float, dest="start_capital")
+    parser.add_argument("--risk-per-trade", type=float, dest="risk_per_trade_pct")
+    parser.add_argument("--max-positions", type=int, dest="max_positions")
+    parser.add_argument("--max-total-risk", type=float, dest="max_total_risk_pct")
+    parser.add_argument("--max-sector", type=float, dest="max_sector_pct")
     given = parser.parse_args(arguments)
+    account = {
+        key: getattr(given, key)
+        for key in (
+            "start_capital", "risk_per_trade_pct", "max_positions",
+            "max_total_risk_pct", "max_sector_pct",
+        )
+    }
     try:
         result = validate_strategy(
             given.strategy, given.backtest_dir, given.live_dir, given.runs,
-            market_name=given.market,
+            market_name=given.market, account=account,
         )
     except CannotStart as error:
         print(f"cannot start: {error}", flush=True)

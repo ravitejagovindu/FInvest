@@ -162,6 +162,16 @@ data class ValidationBaseline(
     @SerialName("runs") val runs: Int,
 )
 
+/** The numbers the validation's accounts had (phase 24); null in a result saved before then or recorded by hand. */
+@Serializable
+data class ValidationAccount(
+    @SerialName("start_capital") val startCapital: Double,
+    @SerialName("risk_per_trade_pct") val riskPerTradePct: Double,
+    @SerialName("max_positions") val maxPositions: Int,
+    @SerialName("max_total_risk_pct") val maxTotalRiskPct: Double,
+    @SerialName("max_sector_pct") val maxSectorPct: Double,
+)
+
 /** The saved validation_figures (statistics design, sections 9 and 10a; overridden: recorded by hand). */
 @Serializable
 data class ValidationFigures(
@@ -172,6 +182,7 @@ data class ValidationFigures(
     @SerialName("in_sample") val inSample: Map<String, Double?>?,
     @SerialName("baseline") val baseline: ValidationBaseline?,
     @SerialName("reason") val reason: String?,
+    @SerialName("account") val account: ValidationAccount? = null,
 )
 
 /** A strategy's latest validation; null on the strategy when nothing is saved. */
@@ -378,6 +389,8 @@ data class Market(
     @SerialName("has_lists") val hasLists: Boolean,
     /** The market's time zone (an IANA name such as Asia/Kolkata): dates on screen are read in it. */
     @SerialName("time_zone") val timeZone: String,
+    /** The market's default start capital for a validation (its [backtest] start_capital); null from an older server. */
+    @SerialName("backtest_start_capital") val backtestStartCapital: Double? = null,
 )
 
 /** The running setup job, from GET /markets/{name}/setup (owner only). */

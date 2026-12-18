@@ -27,6 +27,9 @@ _DEFAULTS = {
     "max_sector_pct": 15.0,
 }
 
+# The same numbers, for a caller that fills in the ones it was not given.
+ACCOUNT_DEFAULTS = _DEFAULTS
+
 _MODE = "backtest"
 
 # folder is the run's result folder; failures is what the checks found.
