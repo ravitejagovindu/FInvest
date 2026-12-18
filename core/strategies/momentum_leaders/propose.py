@@ -15,6 +15,9 @@ from .signal_day import is_signal_day
 PICKED = "picked"
 NOT_PICKED = "not picked"
 
+# (market database, index, review date, universe settings) -> the review's proposals.
+_MONTH_LISTS = {}
+
 _Entry = namedtuple("_Entry", "symbol score adtv close ret vol atr stop")
 
 
@@ -24,12 +27,21 @@ def propose(as_of, market, universe):
     market is {"db_path", "ref_dir", "index_symbol"}; universe is the market's
     universe settings plus "turnover_unit_size" and "surveillance". Each proposal
     is a dict with symbol, rank, reference_price, stop and details (JSON text).
-    Empty when as_of is not a signal day or the calendar is shorter than ret_long
-    sessions.
+    On a signal day: the review's top hold + spare; empty if the calendar is shorter
+    than ret_long sessions. On other days: empty, or with fill_daily the last review's
+    list (those with a bar and eligible today), in the review's rank order.
     """
     db_path = market["db_path"]
-    if not is_signal_day(db_path, as_of, market["index_symbol"]):
+    if is_signal_day(db_path, as_of, market["index_symbol"]):
+        return _review_list(as_of, market, universe)
+    if not PARAMS["fill_daily"]:
         return []
+    return _fill(as_of, market, universe)
+
+
+def _review_list(as_of, market, universe):
+    """The review's proposals on a signal day, or [] if the calendar is too short."""
+    db_path = market["db_path"]
     calendar = reader.sessions(db_path, as_of, index_symbol=market["index_symbol"])
     if len(calendar) < PARAMS["ret_long"]:
         return []
@@ -54,6 +66,68 @@ def propose(as_of, market, universe):
     )
     count = PARAMS["hold"] + PARAMS["spare"]
     return [_proposal(count - place, entry) for place, entry in enumerate(ordered[:count])]
+
+
+def _fill(as_of, market, universe):
+    """Between reviews: the month's review list, in its rank order, for the stocks that
+    have a bar today and are eligible today, priced and stopped from today's bars."""
+    db_path = market["db_path"]
+    calendar = reader.sessions(db_path, as_of, index_symbol=market["index_symbol"])
+    if not calendar or calendar[-1] != as_of:
+        return []
+    review_date = next(day for day in calendar if day[:7] == as_of[:7])
+    if review_date == calendar[0]:
+        return []
+    listed = _month_list(review_date, market, universe)
+    if not listed:
+        return []
+    by_symbol = {p["symbol"]: p for p in listed}
+    found = universe_rules.eligible_among(list(by_symbol), as_of, market, universe, HISTORY_DAYS)
+    today = {symbol: bars for symbol, bars in found}
+    proposals = []
+    for symbol, review in by_symbol.items():
+        bars = today.get(symbol)
+        if bars is None:
+            continue
+        close = bars[-1].close
+        if not (math.isfinite(close) and close > 0):
+            continue
+        stop = exits.initial_stop(EXIT["rule"], EXIT["params"], close, bars)
+        if stop is None:
+            continue
+        atr = indicators.atr(
+            [bar.high for bar in bars],
+            [bar.low for bar in bars],
+            [bar.close for bar in bars],
+            DETAILS_ATR_PERIOD,
+        )
+        details = {**json.loads(review["details"]), "atr": atr, "stop_distance": stop.distance}
+        proposals.append({
+            "symbol": symbol,
+            "rank": review["rank"],
+            "reference_price": close,
+            "stop": stop.price,
+            "details": json.dumps(details),
+        })
+    return proposals
+
+
+def _month_list(review_date, market, universe):
+    """The review's list, worked out once per review and kept in this process."""
+    settings = repr(sorted((k, v) for k, v in universe.items() if k != "surveillance"))
+    key = (market["db_path"], market["index_symbol"], review_date, settings)
+    if key not in _MONTH_LISTS:
+        if len(_MONTH_LISTS) >= 4:
+            _MONTH_LISTS.pop(next(iter(_MONTH_LISTS)))
+        as_of_universe = {
+            **universe,
+            "surveillance": reader.surveillance(
+                market["db_path"], review_date, market["index_symbol"],
+                market.get("surveillance_lists"),
+            ),
+        }
+        _MONTH_LISTS[key] = _review_list(review_date, market, as_of_universe)
+    return _MONTH_LISTS[key]
 
 
 def notes(as_of, market, universe, proposals, held):
