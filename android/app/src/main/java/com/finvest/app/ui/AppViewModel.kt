@@ -27,6 +27,7 @@ import com.finvest.app.net.StrategyDetail
 import com.finvest.app.net.StrategySummary
 import com.finvest.app.net.User
 import com.finvest.app.net.UserReset
+import com.finvest.app.net.ValidationAccount
 import com.finvest.app.net.ValidationStatus
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -177,7 +178,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     suspend fun refreshStrategies(market: String): Result<List<StrategySummary>> = repository.refreshStrategies(market)
 
-    suspend fun validate(strategyId: String, market: String): Result<Started> = repository.validate(strategyId, market)
+    suspend fun validate(strategyId: String, market: String, account: ValidationAccount): Result<Started> =
+        repository.validate(strategyId, market, account)
 
     suspend fun validation(strategyId: String, market: String): Result<ValidationStatus> =
         repository.validation(strategyId, market)

@@ -87,7 +87,7 @@ interface FinvestApi {
 
     /** Owner only: starts a backtest and validation in the background (202). */
     @POST("strategies/{id}/validate")
-    suspend fun validate(@Path("id") strategyId: String, @Query("market") market: String? = null): Started
+    suspend fun validate(@Path("id") strategyId: String, @Body body: ValidationAccount, @Query("market") market: String? = null): Started
 
     /** Owner only: the validation's progress. */
     @GET("strategies/{id}/validation")
