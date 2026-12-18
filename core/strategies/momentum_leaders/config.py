@@ -26,7 +26,7 @@ DETAILS_ATR_PERIOD = 14
 # max positions); spare: stocks proposed beyond hold, so a pick that cannot be bought
 # is replaced by the next one.
 PARAMS = {"ret_long": 252, "ret_skip": 21, "min_closes": 240, "universe_size": 100,
-          "traded_sessions": 60, "hold": 30, "spare": 10}
+          "traded_sessions": 60, "hold": 15, "spare": 5}
 # The sizing rule: each stock gets 100 / slots percent of the account's equity (see core.util.risks).
 SIZING = {"rule": "equal_weight", "params": {"slots": PARAMS["hold"]}}
 # review_exit with a wide emergency stop that never moves (roughly 25 to 35% below the buy).
