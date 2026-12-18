@@ -12,11 +12,14 @@ from core.util.risks import api as risks
 Filling = namedtuple("Filling", "ticket position fill cash")
 
 
-def fill_ticket(ticket, as_of, account, equity, cash, held, exit_settings, settings, market):
+def fill_ticket(
+    ticket, as_of, account, equity, cash, held, exit_settings, sizing_settings, settings, market
+):
     """Try to fill one pending ticket at today's open.
 
     held says whether the stock is already held, under any of its names. equity
     is the sizing equity as at the previous close; cash is what is available.
+    The shares come from the rule in sizing_settings for the ticket's strategy.
     """
     db_path, ref_dir = market["db_path"], market["ref_dir"]
     execution = settings["execution"]
@@ -45,8 +48,9 @@ def fill_ticket(ticket, as_of, account, equity, cash, held, exit_settings, setti
     price = open_price * (1 + execution["entry_slippage_pct"] / 100)
     if price <= stop:
         return _blocked(ticket, risks.NONPOSITIVE_RISK, cash)
-    size = risks.size_position(
-        equity, account["risk_per_trade_pct"], price, stop, cash
+    sizing = sizing_settings[ticket["strategy_id"]]
+    size = risks.size(
+        sizing["rule"], sizing["params"], equity, account["risk_per_trade_pct"], price, stop, cash
     )
     if size.reason != risks.OK:
         return _blocked(ticket, size.reason, cash)

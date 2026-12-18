@@ -24,3 +24,6 @@ drop_overlapping_links = true        # each pass removes the rename links whose 
 
 [validation]
 min_expectancy = 0.0                  # expectancy gate: average net profit per trade above this, in dollars
+
+[backtest]
+start_capital = 10000.0               # the start capital of a backtest run that is given none, in dollars

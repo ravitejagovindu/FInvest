@@ -18,9 +18,9 @@ from .integrity import api as integrity
 # The strategies a backtest can run (the registry's).
 _STRATEGIES = tuple(registry.modules().values())
 
-# The account's numbers when it is created and an argument is not given.
+# The account's numbers when it is created and an argument is not given (the start
+# capital then comes from the market's [backtest] settings).
 _DEFAULTS = {
-    "start_capital": 1_000_000.0,
     "risk_per_trade_pct": 1.0,
     "max_positions": 12,
     "max_total_risk_pct": 15.0,
@@ -126,7 +126,14 @@ def run_backtest(
 
     accounts_path = ":memory:" if in_memory else data_dir / "accounts.db"
     with closing(store.open_store(accounts_path)) as conn:
-        account = _set_up_account(conn, account_id, start, account_details, chosen)
+        account = _set_up_account(
+            conn,
+            account_id,
+            start,
+            account_details,
+            chosen,
+            the_market.settings["backtest"]["start_capital"],
+        )
         if not market_loaded:
             reader.load_into_memory(
                 market["db_path"], market["ref_dir"], end, market["restricted_series"]
@@ -198,16 +205,21 @@ def _day(label, value):
         raise Refused(f"the {label} {value!r} is not an ISO date") from None
 
 
-def _set_up_account(conn, account_id, start, details, strategy):
+def _set_up_account(conn, account_id, start, details, strategy, default_capital):
     """The account's row as a dict, created if new, with its history cleared."""
-    unknown = set(details) - set(_DEFAULTS)
+    unknown = set(details) - set(_DEFAULTS) - {"start_capital"}
     if unknown:
         raise Refused(f"unknown account numbers: {sorted(unknown)}")
     given = {key: value for key, value in details.items() if value is not None}
     saved = _account_row(conn, account_id)
     if saved is None:
         store.create_account(
-            conn, account_id, account_id, _MODE, start, **{**_DEFAULTS, **given}
+            conn,
+            account_id,
+            account_id,
+            _MODE,
+            start,
+            **{**_DEFAULTS, "start_capital": default_capital, **given},
         )
         store.attach_strategy(conn, account_id, strategy.ID, start)
         saved = _account_row(conn, account_id)
@@ -295,6 +307,7 @@ def _run_session(
         tickets,
         proposals,
         {strategy.ID: strategy.EXIT},
+        {strategy.ID: registry.sizing(strategy)},
         settings,
         market,
         notes,

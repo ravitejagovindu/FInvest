@@ -25,12 +25,14 @@ def admission_order(items):
     ]
 
 
-def admit(proposals, as_of, account, equity, open_positions, market):
+def admit(proposals, as_of, account, equity, open_positions, sizing_settings, market):
     """The ticket rows, pending or blocked, for today's proposals.
 
-    equity and open_positions are those after today's moves. Duplicates come
-    first: a duplicate shares its ticket_id with the proposal it repeats, and
-    saving the rows in order must leave that proposal's own ticket.
+    equity and open_positions are those after today's moves. sizing_settings is
+    {strategy_id: {"rule", "params"}}; each proposal is sized by its strategy's
+    rule. Duplicates come first: a duplicate shares its ticket_id with the
+    proposal it repeats, and saving the rows in order must leave that
+    proposal's own ticket.
     """
     db_path, ref_dir = market["db_path"], market["ref_dir"]
     duplicates, tickets, sized, seen = [], [], [], set()
@@ -45,7 +47,10 @@ def admit(proposals, as_of, account, equity, open_positions, market):
         elif key in seen:
             duplicates.append(_blocked(ticket, "DUPLICATE_PROPOSAL", "propose"))
         else:
-            size = risks.size_position(
+            sizing = sizing_settings[proposal["strategy_id"]]
+            size = risks.size(
+                sizing["rule"],
+                sizing["params"],
                 equity,
                 account["risk_per_trade_pct"],
                 proposal["reference_price"],

@@ -38,9 +38,12 @@ def describe(module):
     """A strategy module's strategy_id, name, description, frequency and version.
 
     The version is the first 12 hex characters of the SHA-256 of the strategy id
-    with its PARAMS and EXIT as JSON with sorted keys and no spaces.
+    with its PARAMS and EXIT, and its SIZING when it defines one, as JSON with
+    sorted keys and no spaces.
     """
     settings = {"id": module.ID, "params": module.PARAMS, "exit": module.EXIT}
+    if hasattr(module, "SIZING"):
+        settings["sizing"] = module.SIZING
     text = json.dumps(settings, sort_keys=True, separators=(",", ":"))
     return {
         "strategy_id": module.ID,
@@ -54,3 +57,9 @@ def describe(module):
 def registry():
     """describe() for every strategy, by strategy_id."""
     return [describe(module) for module in modules().values()]
+
+
+def sizing(module):
+    """The sizing setting {"rule", "params"} of a strategy module: its SIZING, or
+    sizing by risk when it has none."""
+    return getattr(module, "SIZING", None) or {"rule": "risk", "params": {}}
