@@ -53,6 +53,9 @@ _SCHEMA = {
         "same_day": checks.BOOL,
         "today_from": _TIME,
     },
+    "backtest": {
+        "start_capital": checks.ABOVE_ZERO,
+    },
     "validation": {
         "min_expectancy": checks.NUMBER,
     },

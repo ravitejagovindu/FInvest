@@ -49,6 +49,9 @@ _SCHEMA = {
         "slots": _TIMES,
         "same_day": checks.BOOL,
     },
+    "backtest": {
+        "start_capital": checks.ABOVE_ZERO,
+    },
     "validation": {
         "min_expectancy": checks.NUMBER,
     },

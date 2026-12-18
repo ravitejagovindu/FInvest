@@ -29,3 +29,6 @@ drop_overlapping_links = false       # each pass removes the rename links whose 
 
 [validation]
 min_expectancy = 0.0                  # expectancy gate: average net profit per trade above this, in the market's currency (India: rupees)
+
+[backtest]
+start_capital = 1000000.0             # the start capital of a backtest run that is given none, in rupees
