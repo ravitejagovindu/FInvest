@@ -52,14 +52,15 @@ def propose(as_of, market, universe):
     ordered = sorted(
         (e for e in entries if e is not None), key=lambda e: (-e.score, -e.adtv, e.symbol)
     )
-    hold = PARAMS["hold"]
-    return [_proposal(hold - place, entry) for place, entry in enumerate(ordered[:hold])]
+    count = PARAMS["hold"] + PARAMS["spare"]
+    return [_proposal(count - place, entry) for place, entry in enumerate(ordered[:count])]
 
 
 def notes(as_of, market, universe, proposals, held):
     """On a review day, "picked" or "not picked" for every stock held.
 
-    A held stock is picked when it is one of the proposals (by its newest name).
+    A held stock is picked when it is one of the proposals (by its newest name), so
+    with spare proposals it is not picked only when it falls out of hold + spare.
     Not a review day: no notes.
     """
     if not is_signal_day(market["db_path"], as_of, market["index_symbol"]):

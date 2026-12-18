@@ -64,7 +64,14 @@ def admit(proposals, as_of, account, equity, open_positions, sizing_settings, ma
                 sized.append({**proposal, "ticket": ticket, "size": size})
         seen.add(key)
 
+    # A position sold at the next open (pending_exit_reason set) still counts as held,
+    # but is left out of the book the caps see: its slot is free for today's pick.
     book = [_held(position, ref_dir) for position in open_positions]
+    capped = [
+        entry
+        for entry, position in zip(book, open_positions)
+        if not position.get("pending_exit_reason")
+    ]
     for item in admission_order(sized):
         ticket, size = item["ticket"], item["size"]
         name = reader.newest_name(ref_dir, item["symbol"])
@@ -75,13 +82,13 @@ def admit(proposals, as_of, account, equity, open_positions, sizing_settings, ma
                 if holder["strategy_id"] == item["strategy_id"]
                 else "SYMBOL_HELD_BY_OTHER_STRATEGY"
             )
-        elif risks.caps_full(account, equity, book):
+        elif risks.caps_full(account, equity, capped):
             reason = "BLOCKED_BY_RISK"
         else:
             reason = risks.check_caps(
                 account,
                 equity,
-                book,
+                capped,
                 ticket["sector"],
                 size.position_value,
                 size.risk_amount,
@@ -90,15 +97,15 @@ def admit(proposals, as_of, account, equity, open_positions, sizing_settings, ma
             tickets.append(_blocked(ticket, reason, "risk"))
             continue
         tickets.append(ticket)
-        book.append(
-            {
-                "stock": name,
-                "strategy_id": item["strategy_id"],
-                "sector": ticket["sector"],
-                "position_value": size.position_value,
-                "risk_amount": size.risk_amount,
-            }
-        )
+        admitted = {
+            "stock": name,
+            "strategy_id": item["strategy_id"],
+            "sector": ticket["sector"],
+            "position_value": size.position_value,
+            "risk_amount": size.risk_amount,
+        }
+        book.append(admitted)
+        capped.append(admitted)
     return duplicates + tickets
 
 
