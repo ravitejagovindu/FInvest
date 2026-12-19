@@ -17,11 +17,25 @@ def eligible_stocks(as_of, market, universe, history_days):
     as_of, and passes is_eligible. Nothing is written.
     """
     db_path, ref_dir = market["db_path"], market["ref_dir"]
+    symbols = reader.symbols(db_path, ref_dir, as_of, market["index_symbol"])
+    return _eligible(symbols, as_of, market, universe, history_days)
+
+
+def eligible_among(symbols, as_of, market, universe, history_days):
+    """As eligible_stocks, but only for the given symbols (in the order given).
+
+    A symbol with no bar dated as_of, or that fails the eligibility check, is left out.
+    """
+    return _eligible(symbols, as_of, market, universe, history_days)
+
+
+def _eligible(symbols, as_of, market, universe, history_days):
+    db_path, ref_dir = market["db_path"], market["ref_dir"]
     index_symbol, max_gap = market["index_symbol"], universe["max_gap_sessions"]
     index_first = reader.sessions(db_path, as_of, index_symbol=index_symbol)[0]
     start = date.fromisoformat(as_of) - timedelta(days=history_days)
     found = []
-    for symbol in reader.symbols(db_path, ref_dir, as_of, index_symbol):
+    for symbol in symbols:
         bars = reader.bars(
             db_path, ref_dir, symbol, as_of, start=start,
             max_gap=max_gap, index_symbol=index_symbol,
