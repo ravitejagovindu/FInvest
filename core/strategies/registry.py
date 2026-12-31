@@ -9,11 +9,12 @@ import hashlib
 import json
 import math
 
+from core.strategies.midcap_momentum import api as midcap_momentum
 from core.strategies.momentum_calm import api as momentum_calm
 from core.strategies.momentum_leaders import api as momentum_leaders
 
 # Every strategy, as its api module.
-MODULES = (momentum_calm, momentum_leaders)
+MODULES = (momentum_calm, momentum_leaders, midcap_momentum)
 
 
 def modules():
