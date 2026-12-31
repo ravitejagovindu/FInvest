@@ -7,6 +7,7 @@ live accounts file is scripts.register_strategies' job.
 
 import hashlib
 import json
+import math
 
 from core.strategies.momentum_calm import api as momentum_calm
 from core.strategies.momentum_leaders import api as momentum_leaders
@@ -38,12 +39,15 @@ def describe(module):
     """A strategy module's strategy_id, name, description, frequency and version.
 
     The version is the first 12 hex characters of the SHA-256 of the strategy id
-    with its PARAMS and EXIT, and its SIZING when it defines one, as JSON with
-    sorted keys and no spaces.
+    with its PARAMS and EXIT, and its SIZING and UNIVERSE when it defines them, as
+    JSON with sorted keys and no spaces. A bad UNIVERSE raises ValueError.
     """
+    universe(module, {})
     settings = {"id": module.ID, "params": module.PARAMS, "exit": module.EXIT}
     if hasattr(module, "SIZING"):
         settings["sizing"] = module.SIZING
+    if hasattr(module, "UNIVERSE"):
+        settings["universe"] = module.UNIVERSE
     text = json.dumps(settings, sort_keys=True, separators=(",", ":"))
     return {
         "strategy_id": module.ID,
@@ -63,3 +67,35 @@ def sizing(module):
     """The sizing setting {"rule", "params"} of a strategy module: its SIZING, or
     sizing by risk when it has none."""
     return getattr(module, "SIZING", None) or {"rule": "risk", "params": {}}
+
+
+# The universe settings a strategy may replace, each with its check.
+_UNIVERSE_KEYS = {
+    "min_adtv": lambda v: isinstance(v, (int, float)) and not isinstance(v, bool)
+    and math.isfinite(v) and v > 0,
+}
+
+
+def universe(module, universe):
+    """The market's universe settings with a strategy's own UNIVERSE over them.
+
+    A strategy may define UNIVERSE, a dict of values that replace the market's
+    values of the same name for that strategy only. Allowed: min_adtv, a number
+    above 0 (in the market's turnover unit). Any other name or a bad value raises
+    ValueError. A strategy without UNIVERSE gets the market's settings, unchanged.
+    """
+    own = getattr(module, "UNIVERSE", None)
+    if own is None:
+        return dict(universe)
+    if not isinstance(own, dict):
+        raise ValueError(f"{module.ID}: UNIVERSE must be a dict of universe settings")
+    for key, value in own.items():
+        if key not in _UNIVERSE_KEYS:
+            allowed = ", ".join(sorted(_UNIVERSE_KEYS))
+            raise ValueError(
+                f"{module.ID}: UNIVERSE has {key!r}, which a strategy cannot set "
+                f"(allowed: {allowed})"
+            )
+        if not _UNIVERSE_KEYS[key](value):
+            raise ValueError(f"{module.ID}: UNIVERSE {key} must be a number above 0, not {value!r}")
+    return {**universe, **own}
