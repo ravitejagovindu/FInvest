@@ -1,4 +1,4 @@
-"""The quarterly pass: the pool of stocks ranked 101 to 250 by traded value, their scores, the picks and the notes."""
+"""The review pass: the pool of stocks ranked 101 to 250 by traded value, their scores, the picks and the notes."""
 
 import json
 import math
@@ -10,13 +10,13 @@ from core.util.indicators import api as indicators
 from core.util.universe import api as universe_rules
 
 from .config import DETAILS_ATR_PERIOD, EXIT, HISTORY_DAYS, PARAMS
-from .signal_day import is_signal_day, quarter_start
+from .signal_day import is_signal_day, review_month
 
 PICKED = "picked"
 NOT_PICKED = "not picked"
 
 # (market database, index, review date, universe settings) -> the review's proposals.
-_QUARTER_LISTS = {}
+_REVIEW_LISTS = {}
 
 _Entry = namedtuple("_Entry", "symbol score adtv close ret vol atr stop")
 
@@ -29,8 +29,8 @@ def propose(as_of, market, universe):
     "surveillance". Each proposal
     is a dict with symbol, rank, reference_price, stop and details (JSON text).
     On a signal day: the review's top hold + spare; empty if the calendar is shorter
-    than ret_long sessions. On other days: empty, or with fill_daily the quarter's
-    review list (those with a bar and eligible today), in the review's rank order.
+    than ret_long sessions. On other days: empty, or with fill_daily the current
+    review's list (those with a bar and eligible today), in the review's rank order.
     """
     db_path = market["db_path"]
     if is_signal_day(db_path, as_of, market["index_symbol"]):
@@ -68,16 +68,16 @@ def _review_list(as_of, market, universe):
 
 
 def _fill(as_of, market, universe):
-    """Between reviews: the quarter's review list, in its rank order, for the stocks that
+    """Between reviews: the current review's list, in its rank order, for the stocks that
     have a bar today and are eligible today, priced and stopped from today's bars."""
     db_path = market["db_path"]
     calendar = reader.sessions(db_path, as_of, index_symbol=market["index_symbol"])
     if not calendar or calendar[-1] != as_of:
         return []
-    review_date = next((day for day in calendar if day[:7] == quarter_start(as_of)), None)
+    review_date = next((day for day in calendar if day[:7] == review_month(as_of)), None)
     if review_date is None or review_date == calendar[0]:
         return []
-    listed = _quarter_list(review_date, market, universe)
+    listed = _kept_list(review_date, market, universe)
     if not listed:
         return []
     by_symbol = {p["symbol"]: p for p in listed}
@@ -111,13 +111,13 @@ def _fill(as_of, market, universe):
     return proposals
 
 
-def _quarter_list(review_date, market, universe):
+def _kept_list(review_date, market, universe):
     """The review's list, worked out once per review and kept in this process."""
     settings = repr(sorted((k, v) for k, v in universe.items() if k != "surveillance"))
     key = (market["db_path"], market["index_symbol"], review_date, settings)
-    if key not in _QUARTER_LISTS:
-        if len(_QUARTER_LISTS) >= 4:
-            _QUARTER_LISTS.pop(next(iter(_QUARTER_LISTS)))
+    if key not in _REVIEW_LISTS:
+        if len(_REVIEW_LISTS) >= 4:
+            _REVIEW_LISTS.pop(next(iter(_REVIEW_LISTS)))
         as_of_universe = {
             **universe,
             "surveillance": reader.surveillance(
@@ -125,8 +125,8 @@ def _quarter_list(review_date, market, universe):
                 market.get("surveillance_lists"),
             ),
         }
-        _QUARTER_LISTS[key] = _review_list(review_date, market, as_of_universe)
-    return _QUARTER_LISTS[key]
+        _REVIEW_LISTS[key] = _review_list(review_date, market, as_of_universe)
+    return _REVIEW_LISTS[key]
 
 
 def notes(as_of, market, universe, proposals, held):

@@ -34,10 +34,15 @@ UNIVERSE = {"min_adtv": 5.0}
 # that average; hold: stocks held at most (the account's max positions); spare: stocks
 # proposed beyond hold, so a pick that cannot be bought is replaced by the next one;
 # fill_daily: true buys from the last review's list on any day a slot is free, false
-# buys only at the review.
+# buys only at the review; review_every_months: months between reviews (1, 3, 6 or 12;
+# the review is on the first session of each month whose number minus 1 divides by it).
 PARAMS = {"ret_long": 252, "ret_skip": 21, "min_closes": 240, "rank_from": 101,
           "rank_to": 250, "traded_sessions": 60, "hold": 20, "spare": 10,
-          "fill_daily": True}
+          "fill_daily": True, "review_every_months": 3}
+if PARAMS["review_every_months"] not in (1, 3, 6, 12):
+    raise ValueError(
+        f"{ID}: review_every_months must be 1, 3, 6 or 12, not {PARAMS['review_every_months']!r}"
+    )
 # The sizing rule: each stock gets 100 / slots percent of the account's equity (see core.util.risks).
 SIZING = {"rule": "equal_weight", "params": {"slots": PARAMS["hold"]}}
 # review_exit with a wide emergency stop that never moves.
