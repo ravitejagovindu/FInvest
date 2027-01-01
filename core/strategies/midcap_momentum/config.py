@@ -2,8 +2,8 @@
 
 ID = "midcap_momentum"
 NAME = "Mid-cap Momentum"
-FREQUENCY = "Quarterly"
-DESCRIPTION = ("Once a quarter, on the first trading day of January, April, July and October, "
+FREQUENCY = "Monthly"
+DESCRIPTION = ("Once a month, on the first trading day of the month, "
                "it looks at the stocks ranked 101 to 250 by average traded value (a band of "
                "less-traded stocks just below the 100 most traded; the ranking is by traded "
                "value, not by company size) and ranks them by the strongest, steadiest gains "
@@ -11,8 +11,8 @@ DESCRIPTION = ("Once a quarter, on the first trading day of January, April, July
                "than it holds, so a pick that cannot be bought is replaced by the next one. "
                "Each stock bought gets an equal share of the account (100 divided by the number "
                "held), so the account is nearly fully invested. A stock is held until a "
-               "quarterly review no longer picks it, and is then sold at the next open. "
-               "Between reviews it buys from that quarter's list whenever a slot is free, and "
+               "monthly review no longer picks it, and is then sold at the next open. "
+               "Between reviews it buys from that month's list whenever a slot is free, and "
                "sells only at the review. A stock whose traded value moves it out of the 101 to "
                "250 band is also not picked, so it is sold at the review. An emergency stop, 10 "
                "times the stock's average daily range below the signal-day close, guards the "
@@ -38,7 +38,7 @@ UNIVERSE = {"min_adtv": 5.0}
 # the review is on the first session of each month whose number minus 1 divides by it).
 PARAMS = {"ret_long": 252, "ret_skip": 21, "min_closes": 240, "rank_from": 101,
           "rank_to": 250, "traded_sessions": 60, "hold": 20, "spare": 10,
-          "fill_daily": True, "review_every_months": 3}
+          "fill_daily": True, "review_every_months": 1}
 if PARAMS["review_every_months"] not in (1, 3, 6, 12):
     raise ValueError(
         f"{ID}: review_every_months must be 1, 3, 6 or 12, not {PARAMS['review_every_months']!r}"
