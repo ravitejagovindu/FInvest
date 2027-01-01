@@ -123,6 +123,10 @@ def run_backtest(
         **the_market.settings["universe"],
         "turnover_unit_size": the_market.turnover_unit["size"],
     }
+    try:
+        universe = registry.universe(chosen, universe)
+    except ValueError as error:
+        raise Refused(str(error)) from None
     slippage_pct = max(
         cfg["execution"]["entry_slippage_pct"], cfg["execution"]["exit_slippage_pct"]
     )

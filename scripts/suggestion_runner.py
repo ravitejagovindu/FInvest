@@ -331,24 +331,23 @@ def _propose(conn, session, strategy_ids, market, universe, reuse=False, held=No
     """Each strategy proposes once for the session; a non-empty answer is saved.
 
     With reuse, a strategy that already has proposals stored for the session
-    does not propose again. The universe gets the session's surveillance set
-    (None when the session has no complete snapshot: nothing is excluded). held
-    is {strategy id: the symbols its accounts hold}, for the strategy's notes.
+    does not propose again. Each strategy gets the universe with its own settings
+    over the market's, and the session's surveillance set (None when the session
+    has no complete snapshot: nothing is excluded). held is {strategy id: the
+    symbols its accounts hold}, for the strategy's notes.
     """
-    universe = {
-        **universe,
-        "surveillance": reader.surveillance(
-            market["db_path"], session, market["index_symbol"], market["surveillance_lists"]
-        ),
-    }
+    surveillance = reader.surveillance(
+        market["db_path"], session, market["index_symbol"], market["surveillance_lists"]
+    )
     for strategy_id in sorted(strategy_ids):
         if reuse and store.proposals(conn, session, strategy_id, market=market["name"]):
             continue
-        found = _STRATEGIES[strategy_id].propose(session, market, universe)
+        own = {**registry.universe(_STRATEGIES[strategy_id], universe), "surveillance": surveillance}
+        found = _STRATEGIES[strategy_id].propose(session, market, own)
         if found:
             store.save_proposals(conn, strategy_id, session, found, market=market["name"])
         given = registry.given_notes(
-            _STRATEGIES[strategy_id], session, market, universe, found,
+            _STRATEGIES[strategy_id], session, market, own, found,
             (held or {}).get(strategy_id, ()),
         )
         if given:
