@@ -3,6 +3,7 @@
 from collections import namedtuple
 
 from .review_exit import _review_initial_stop, _review_step
+from .step_down import _step_down_initial_state, _step_down_initial_stop, _step_down_step
 from .trailing_atr_floor import (
     _trailing_apply_price_factor,
     _trailing_initial_state,
@@ -65,6 +66,12 @@ _RULES = {
         _review_initial_stop,
         _trailing_initial_state,
         _review_step,
+        _trailing_apply_price_factor,
+    ),
+    "step_down": _Rule(
+        _step_down_initial_stop,
+        _step_down_initial_state,
+        _step_down_step,
         _trailing_apply_price_factor,
     ),
 }
