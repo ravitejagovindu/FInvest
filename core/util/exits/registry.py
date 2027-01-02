@@ -31,13 +31,19 @@ def step(name, params, context):
     """Move the rule on by one day: its Step for the Context given.
 
     The rule's answer is checked here, so that the engine can rely on it: stop
-    is a number, sell is None or a non-empty text.
+    is a number, sell is None or a non-empty text, keep is None or a number
+    above 0 and below 1.
     """
     result = _rule(name).step(params, context)
     if isinstance(result.stop, bool) or not isinstance(result.stop, (int, float)):
         raise ValueError(f"exit rule {name!r} gave the stop {result.stop!r}, not a price")
     if result.sell is not None and not (isinstance(result.sell, str) and result.sell):
         raise ValueError(f"exit rule {name!r} gave the sell reason {result.sell!r}")
+    keep = result.keep
+    if keep is not None and (
+        isinstance(keep, bool) or not isinstance(keep, (int, float)) or not 0 < keep < 1
+    ):
+        raise ValueError(f"exit rule {name!r} gave keep {keep!r}, not None or between 0 and 1")
     return result
 
 

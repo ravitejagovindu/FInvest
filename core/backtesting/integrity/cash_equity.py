@@ -12,7 +12,9 @@ def check(history, account, market, sessions):
     daily = history["daily"]
     found = _one_row_a_session(daily, sessions)
     found += _equity_rows(daily)
-    found += _cash_replay(daily, history["fills"], account, market)
+    found += _cash_replay(
+        daily, history["fills"], history["closed_trades"], account, market
+    )
     found += _closed_at_end(daily, sessions)
     return found
 
@@ -48,8 +50,13 @@ def _equity_rows(daily):
     ]
 
 
-def _cash_replay(daily, fills, account, market):
-    """Each day's change in cash is its fills, plus any cash for fractions."""
+def _cash_replay(daily, fills, trades, account, market):
+    """Each day's change in cash is its fills, plus any cash for fractions.
+
+    A stock is held until the sell fill that closes its position (the position
+    has a closed trade on that date); sells of part of it leave it held.
+    """
+    closing = {(trade.trade_id.rsplit(":", 1)[0], trade.exit_date) for trade in trades}
     by_date = {}
     for fill in fills:
         by_date.setdefault(fill.date, []).append(fill)
@@ -60,7 +67,7 @@ def _cash_replay(daily, fills, account, market):
     for row in daily:
         # Fills dated before this day, to arrive at the previous close.
         while waiting and waiting[0] < row.date:
-            _replay(held, by_date[waiting.pop(0)])
+            _replay(held, by_date[waiting.pop(0)], closing)
         expected = 0.0
         for fill in by_date.get(row.date, ()):
             value = fill.price * fill.shares
@@ -91,11 +98,11 @@ def _cash_replay(daily, fills, account, market):
     return found
 
 
-def _replay(held, fills):
+def _replay(held, fills, closing):
     for fill in fills:
         if fill.side == "buy":
             held[fill.position_id] = fill.symbol
-        else:
+        elif (fill.position_id, fill.date) in closing:
             held.pop(fill.position_id, None)
 
 

@@ -33,6 +33,11 @@ def apply_actions(position, actions, open_price):
         fraction = max(exact - whole, 0.0)
         position["shares_remaining"] = whole
         position["shares_initial"] = _whole_shares(position["shares_initial"] / factor)
+        pending = position.get("pending_exit_shares")
+        if pending is not None:
+            position["pending_exit_shares"] = min(
+                _whole_shares(pending / factor), whole
+            )
         state = exits.apply_price_factor(
             position["exit_rule"], json.loads(position["exit_state"]), factor
         )

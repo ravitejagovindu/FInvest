@@ -35,7 +35,9 @@ def run_day(
     written.
 
     A position whose exit rule said sell on an earlier day is sold at today's
-    open, before any ticket is filled, and its cash is there for the buys.
+    open, before any ticket is filled, and its cash is there for the buys. When
+    the rule said to sell only part of it, that part is sold and the rest goes
+    on as an open position.
     """
     as_of = str(as_of)
     if previous_day is not None:
@@ -58,15 +60,23 @@ def run_day(
     equity = cash + _holdings(positions)
     held = {reader.newest_name(ref_dir, p["symbol"]) for p in positions}
     # Sells the exit rules decided on an earlier day come first, at the open.
-    sold = set()
+    # A part sale leaves the position open: it goes on below, as it stands after
+    # the sale, with its actions already applied.
+    sold, reduced = set(), {}
     for before in sorted(positions, key=lambda p: p["symbol"]):
         stepped = sell_pending(before, as_of, settings, market)
         if stepped is None:
             continue
         cash += stepped.cash
         warnings.extend(f"{before['symbol']}:{flag}" for flag in stepped.flags)
-        _record_sale(changes, stepped.sale, before["position_id"])
-        sold.add(before["position_id"])
+        if stepped.sale is not None and stepped.sale.trade is None:
+            changes["fills"].append(stepped.sale.fill)
+            reduced[before["position_id"]] = stepped.position
+        elif stepped.sale is None:
+            reduced[before["position_id"]] = stepped.position
+        else:
+            _record_sale(changes, stepped.sale, before["position_id"])
+            sold.add(before["position_id"])
 
     filled = []
     for ticket in admission_order(tickets):
@@ -95,14 +105,16 @@ def run_day(
     book += [(position, True) for position in filled]
     latest = _latest_notes(notes, ref_dir)
     for before, is_new in sorted(book, key=lambda entry: entry[0]["symbol"]):
+        part = reduced.get(before["position_id"])
         stepped = step_position(
-            before,
+            before if part is None else part,
             as_of,
             is_new,
             exit_settings,
             settings,
             market,
             latest.get(reader.newest_name(ref_dir, before["symbol"])) if latest else None,
+            actions_done=part is not None,
         )
         after = stepped.position
         cash += stepped.cash

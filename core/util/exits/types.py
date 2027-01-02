@@ -8,11 +8,14 @@ ATR_UNAVAILABLE = "ATR_UNAVAILABLE"
 #   stop   the rule's standing stop price after today; the live stop itself
 #          when the rule has none of its own to give. The engine never lowers
 #          the live stop, so a lower price changes nothing.
-#   sell   None, or the rule's reason code (a non-empty text): sell the whole
-#          position at the next session's open.
+#   sell   None, or the rule's reason code (a non-empty text): sell at the next
+#          session's open.
 #   state  the rule's state after today.
 #   flags  a tuple of flag codes.
-Step = namedtuple("Step", "stop sell state flags")
+#   keep   with sell set: None sells the whole position; a number between 0 and
+#          1 (neither included) keeps that fraction of the initial shares
+#          (rounded up to a whole share) and sells the rest.
+Step = namedtuple("Step", "stop sell state flags keep", defaults=(None,))
 
 # A new position's stop price and its distance below the close.
 InitialStop = namedtuple("InitialStop", "price distance")

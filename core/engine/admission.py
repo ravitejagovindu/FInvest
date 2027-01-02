@@ -64,13 +64,14 @@ def admit(proposals, as_of, account, equity, open_positions, sizing_settings, ma
                 sized.append({**proposal, "ticket": ticket, "size": size})
         seen.add(key)
 
-    # A position sold at the next open (pending_exit_reason set) still counts as held,
-    # but is left out of the book the caps see: its slot is free for today's pick.
+    # A position whose whole holding is sold at the next open (pending_exit_reason
+    # set) still counts as held, but is left out of the book the caps see: its slot
+    # is free for today's pick. A part sale leaves it in.
     book = [_held(position, ref_dir) for position in open_positions]
     capped = [
         entry
         for entry, position in zip(book, open_positions)
-        if not position.get("pending_exit_reason")
+        if not _whole_pending(position)
     ]
     for item in admission_order(sized):
         ticket, size = item["ticket"], item["size"]
@@ -107,6 +108,14 @@ def admit(proposals, as_of, account, equity, open_positions, sizing_settings, ma
         book.append(admitted)
         capped.append(admitted)
     return duplicates + tickets
+
+
+def _whole_pending(position):
+    """True when the whole holding is to be sold at the next open."""
+    if not position.get("pending_exit_reason"):
+        return False
+    pending = position.get("pending_exit_shares")
+    return pending is None or pending >= position["shares_remaining"]
 
 
 def _ticket(proposal, as_of, account, ref_dir):
